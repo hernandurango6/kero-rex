@@ -55,12 +55,13 @@ kero projects move my-app top   # move a project: top, bottom, up, down or a pos
 kero new -p my-app       # start a session in a project by name
 ```
 
-## kerod
+## Sessions and rex
 
-Sessions run in **kerod**, a daemon that the app starts on demand. Kero is a window onto kerod:
+Sessions run on a **rex server**, the terminal multiplexer Kero is built on. Kero reaches it through **kerod**, a daemon that the app starts on demand and that keeps Kero's own state — projects, git status, agent conversations — while rex owns the terminals:
 
 - Quitting Kero leaves every session running.
 - Opening Kero again shows every session as it was, scrollback included.
+- `rex ls` lists Kero's sessions beside rex's own, and rex's CLI can drive them.
 - After kerod itself restarts, such as after a reboot, Kero starts your sessions again in their directories. Turn this off with `restore-sessions = false`.
 - A pane that was running Claude Code, Codex, CodeBuddy Code, Pi, OMP, PiG or OpenCode resumes its conversation, as the agent's own resume option would, once [Kero's skill](./agents.md#install-the-skill) is set up for that agent. Other programs don't start again unasked: their pane comes back at a shell. Turn this off with `resume-agents = false`.
 

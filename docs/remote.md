@@ -5,7 +5,7 @@ description: Run sessions on a Linux box, a cloud VM or another computer, and se
 
 # Remote Hosts
 
-Kero can show sessions that run on other machines, such as a Linux dev box, a cloud VM, a Mac mini under your desk or a WSL distribution, in the same window as your local ones. They get the same sidebar, statuses, notifications and `kero` command. Each machine runs its own kerod, so closing your laptop or quitting Kero leaves remote agents running, as it does locally.
+Kero can show sessions that run on other machines, such as a Linux dev box, a cloud VM, a Mac mini under your desk or a WSL distribution, in the same window as your local ones. They get the same sidebar, statuses, notifications and `kero` command. Each machine runs its own kerod over a rex server, so closing your laptop or quitting Kero leaves remote agents running, as it does locally.
 
 ## Quick start
 
@@ -22,7 +22,7 @@ Sessions on the host keep running while its app is closed, as they do on your ow
 
 ### A server
 
-On a Linux box, a cloud VM or any machine without the app, install the server build of Kero. It needs no root or administrator, no display and no GTK. On Linux or macOS:
+On a Linux box, a cloud VM or any machine without the app, install the server build of Kero. It needs no root or administrator, no display and no GTK, and it brings its own rex server for the sessions. On Linux or macOS:
 
 ```sh
 curl -fsSL https://github.com/egoist/kero/releases/latest/download/install-server.sh | sh
@@ -120,7 +120,7 @@ kerod follows `listen` and `listen-allow` as they change, and a listener turned 
 
 ## Running kerod as a service
 
-A host with the app starts kerod as the app opens, or as Kero connects over SSH. On a server, run kerod as a service of your own, so that it starts with the machine and keeps your sessions running while no one is logged in. The install scripts do this for you. On a Mac, the service is a launchd agent, which runs while you're logged in to the Mac, so keep a session logged in there; the script installs it when you are. On Windows, it's a Task Scheduler task, which starts kerod as you log on.
+A host with the app starts kerod as the app opens, or as Kero connects over SSH. On a server, run kerod as a service of your own, so that it starts with the machine and keeps your sessions running while no one is logged in. The install scripts do this for you, and they install rex alongside it. On a Mac, the service is a launchd agent, which runs while you're logged in to the Mac, so keep a session logged in there; the script installs it when you are. On Windows, it's a Task Scheduler task, which starts kerod as you log on.
 
 ```sh
 kero daemon install-service      # a systemd user unit, a launchd agent on macOS, a task on Windows
@@ -141,6 +141,7 @@ On Linux this first enables lingering (`loginctl enable-linger`), which keeps yo
 - **Paths.** <kbd>⌘</kbd>-clicking a file path in a remote pane opens the file in the host's `$EDITOR`, in a pane below. A folder opens in a new session there. Kero never opens a file of your computer that happens to have the same path. Hovering an image's path, or a `file://` hyperlink to one, with <kbd>⌘</kbd> previews the host's image.
 - **Pasting images and files.** Pasting an image or files into a remote pane copies them to a private temporary folder on the host and pastes their paths there, so agents that read image paths, such as Claude Code, keep working. Dragging files onto a remote pane still pastes your computer's paths.
 - **Agents.** Inside a remote pane, `kero` talks to that host's kerod, so the agent skill works there unchanged. Run `kero skill setup` on the host.
+- **rex.** Sessions on a host live in that host's rex server, so `rex ls` there lists them, and rex's own CLI can drive them alongside `kero`.
 - **Notifications.** A host's notifications and the window's title carry the host's name, so a remote program can't pass for a local one.
 
 ### Remote Control

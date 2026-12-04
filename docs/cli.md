@@ -207,7 +207,7 @@ kero config check                # report unknown keys and bad values, and agent
 kero projects                    # list projects, in the sidebar's order
 kero projects move <project> top # move one: top, bottom, up, down or a position (1 is the top)
 kero skill setup                 # teach coding agents to use kero
-kero daemon status|stop|restart  # manage kerod
+kero daemon status|stop|restart  # manage kerod, over its rex server
 kero daemon install-service      # run kerod with the machine (systemd, launchd, Task Scheduler)
 kero daemon serve                # run kerod in the foreground, for a service manager
 kero clients                     # who is connected to kerod
@@ -228,7 +228,7 @@ kero -H devbox new -n review -- claude
 kero -H devbox daemon update     # update Kero there to this one's version
 ```
 
-Inside a pane, `kero` talks to the kerod of the machine the pane runs on, wherever the app is.
+Inside a pane, `kero` talks to the kerod of the machine the pane runs on, wherever the app is. Sessions live in rex, so `rex ls` on that machine lists them too.
 
 `kero ls --all` asks every host at once and lists each one's sessions under the name `-H` takes, `local` for this machine. A host out of reach says why in place of its sessions. With `--json`, it prints a list of `{host, addr, error, sessions}`.
 

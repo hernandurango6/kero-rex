@@ -52,7 +52,7 @@ While the agent works, its session shows as **working**. When it stops to ask yo
 
 ## Quit without losing anything
 
-Press <kbd>⌘</kbd> <kbd>Q</kbd>. Your sessions keep running in kerod. Open Kero again and they're all there, with their scrollback.
+Press <kbd>⌘</kbd> <kbd>Q</kbd>. Your sessions keep running on the rex server. Open Kero again and they're all there, with their scrollback. `rex ls` lists them too.
 
 ## Next steps
 

@@ -9,7 +9,7 @@ Kero is a terminal for macOS, Windows and Linux built for working with coding ag
 
 ## Sessions that outlive the window
 
-Sessions don't run inside the app. They run in **kerod**, a small daemon that Kero starts for you. Quit Kero and everything keeps running. Open it again and every session, pane and scrollback is where you left it.
+Sessions don't run inside the app. They run on a **rex server**, the terminal multiplexer Kero is built on. A small **kerod** process brokers between Kero and rex: it keeps Kero's projects, git state and agent conversations, and turns each Kero session into a rex session. Quit Kero and everything keeps running. Open it again and every session, pane and scrollback is where you left it. Because sessions live in rex, `rex ls` shows them too, and rex's own tools can drive them.
 
 ::: tip
 Quitting Kero (<kbd>⌘</kbd> <kbd>Q</kbd>) leaves your sessions running. To end them all, use **Kero › Quit and End All Sessions…** (<kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>Q</kbd>).
