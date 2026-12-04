@@ -80,6 +80,17 @@ chunked at 256 KiB rune boundaries (the control WS caps messages at
 1 MiB — large pastes would otherwise fail). Bytes that are not valid
 UTF-8 degrade to U+FFFD server-side; there is no raw-byte input path.
 
+Verified live on a login shell: `\r` and `\n` both submit a command,
+`\x1b[A` recalls history, `\x03` interrupts (`^C`) — the byte stream
+passes through as if typed, so kero's FrameInput maps directly. (A
+report that `\r` does not execute does not reproduce here; if it shows
+up on another pane type it is worth re-checking that pane's mode.)
+
+`client.key` exists for semantic keys (`enter`, `numpad_enter`, arrows,
+`mods`, `text`, …) and gives Lua key bindings first chance — an
+alternative if kero ever wants rex's own bindings to see keys, but the
+byte-stream `write` covers the attach path's needs.
+
 ### Clear degradation
 
 `proto.ClearScreen` and `proto.ClearScrollback` both map to
