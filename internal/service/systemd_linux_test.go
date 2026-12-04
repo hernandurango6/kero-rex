@@ -24,6 +24,13 @@ func fakeSystemctl(t *testing.T, fail string) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// stubRex keeps the install's rex check off the host's real rex, whose
+// answer can take its whole timeout to come.
+func stubRex(t *testing.T) {
+	t.Helper()
+	t.Setenv("KERO_REX", "/bin/false")
+}
+
 // oldUnit puts a unit that was there, and worked, in place.
 func oldUnit(t *testing.T) string {
 	t.Helper()
@@ -42,6 +49,7 @@ func oldUnit(t *testing.T) string {
 // that was there is kept.
 func TestInstallKeepsTheUnitThatWasThere(t *testing.T) {
 	old := oldUnit(t)
+	stubRex(t)
 	fakeSystemctl(t, "restart")
 	if err := Install("/usr/bin/kerod", nil); err == nil {
 		t.Fatal("the install succeeded")
@@ -59,6 +67,7 @@ func TestInstallKeepsTheUnitThatWasThere(t *testing.T) {
 // that was there is kept, and the error says what happened.
 func TestInstallKeepsTheUnitWhenTheDaemonDoesNotStop(t *testing.T) {
 	old := oldUnit(t)
+	stubRex(t)
 	fakeSystemctl(t, "")
 	err := Install("/usr/bin/kerod", func() error { return errors.New("kerod did not stop") })
 	if err == nil || !strings.Contains(err.Error(), "did not stop") {
@@ -78,6 +87,7 @@ func TestInstallKeepsTheUnitWhenTheDaemonDoesNotStop(t *testing.T) {
 // a unit it could not check.
 func TestInstallSaysAUnitItCannotRead(t *testing.T) {
 	oldUnit(t)
+	stubRex(t)
 	fakeSystemctl(t, "restart")
 	// The unit's path holds a directory: reading it fails — not "no
 	// such file" — which is not "there was none". The install says the
@@ -105,12 +115,33 @@ func TestInstallSaysAUnitItCannotRead(t *testing.T) {
 // An install that fails takes away no unit of its own: there was none.
 func TestInstallTakesNoUnitWhenThereWasNone(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	stubRex(t)
 	fakeSystemctl(t, "restart")
 	if err := Install("/usr/bin/kerod", nil); err == nil {
 		t.Fatal("the install succeeded")
 	}
 	if _, err := os.Stat(file()); err == nil {
 		t.Error("the unit is there")
+	}
+}
+
+// A linger that fails is said with what loginctl said; for a user that
+// is not root the error adds how an administrator runs it.
+func TestLingerErrorSaysWhatLoginctlSaid(t *testing.T) {
+	err := lingerError("hernan", []byte("Interactive authentication required.\n"))
+	if err == nil {
+		t.Fatal("no error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "loginctl enable-linger hernan") || !strings.Contains(msg, "Interactive authentication required") {
+		t.Fatalf("the error = %q, want loginctl's words", msg)
+	}
+	if os.Geteuid() == 0 {
+		if strings.Contains(msg, "sudo") {
+			t.Fatalf("the error = %q: root needs no administrator", msg)
+		}
+	} else if !strings.Contains(msg, "sudo loginctl enable-linger hernan") {
+		t.Fatalf("the error = %q, want the administrator's hint", msg)
 	}
 }
 
