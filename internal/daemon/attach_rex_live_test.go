@@ -107,7 +107,7 @@ func TestServeRexAttach(t *testing.T) {
 
 	// Type a command and read its output back.
 	marker := "W3-ATTACH-" + time.Now().Format("150405")
-	if err := proto.WriteFrame(cli, proto.FrameInput, []byte("echo " + marker + "-$((9*9))\r")); err != nil {
+	if err := proto.WriteFrame(cli, proto.FrameInput, []byte("echo "+marker+"-$((9*9))\r")); err != nil {
 		t.Fatalf("write frame: %v", err)
 	}
 	var out []byte

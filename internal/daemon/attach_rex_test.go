@@ -25,12 +25,12 @@ func TestRexThemeRoundTrip(t *testing.T) {
 	}
 
 	ev := rexconn.StreamEvent{
-		Type:        "theme",
-		Foreground:  "#d6deeb",
-		Background:  "#011627",
-		Cursor:      "#80a4c2",
-		Palette:     []string{"1=#ef5350", "15=#ffffff"},
-		Scheme:      "dark",
+		Type:       "theme",
+		Foreground: "#d6deeb",
+		Background: "#011627",
+		Cursor:     "#80a4c2",
+		Palette:    []string{"1=#ef5350", "15=#ffffff"},
+		Scheme:     "dark",
 	}
 	got := rexTheme(ev)
 	if got.Foreground != th.Foreground || got.Background != th.Background || got.Cursor != th.Cursor {

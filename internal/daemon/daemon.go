@@ -815,6 +815,13 @@ func (d *Daemon) serveAttach(conn net.Conn, r *bufio.Reader, hello proto.Hello, 
 		json.NewEncoder(conn).Encode(welcome)
 		return
 	}
+	// A rex-backed pane has no local terminal: its attach is the block's
+	// data stream, which serveRexAttach serves. A local pane falls
+	// through to the mirror path below.
+	if sessionID, blockID, info, ok := s.rexAttachTarget(); ok {
+		d.serveRexPaneAttach(conn, r, hello, welcome, sessionID, blockID, info)
+		return
+	}
 	a := newAttachment(conn)
 	first, cols, rows, ok := s.attach(a)
 	if !ok {

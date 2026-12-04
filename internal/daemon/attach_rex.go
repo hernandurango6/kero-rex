@@ -269,3 +269,54 @@ func rexStreamOpen(ctx context.Context, endpoint, sessionID, blockID string) (*r
 	}
 	return rexconn.OpenTerminalStream(ctx, endpoint, sessionID, blockID, nil)
 }
+
+// rexAttachTarget reports the stream coordinates of a rex-backed pane —
+// its session and block ids and the pane info a Welcome fills from — so
+// serveAttach can route it to serveRexAttach. ok is false for a local
+// pane (no rex block) or a closed one.
+func (s *pane) rexAttachTarget() (sessionID, blockID string, info proto.Pane, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.rex == nil {
+		return "", "", proto.Pane{}, false
+	}
+	return s.sid, s.rex.id, s.info, true
+}
+
+// serveRexPaneAttach routes one attach connection to a rex-backed pane:
+// it opens the block's data stream and hands the connection to
+// serveRexAttach, which owns the stream from there. A stream that cannot
+// open answers the Welcome with the error, as a closed session does.
+func (d *Daemon) serveRexPaneAttach(conn net.Conn, r *bufio.Reader, hello proto.Hello, welcome proto.Welcome, sessionID, blockID string, info proto.Pane) {
+	st, err := rexStreamOpen(context.Background(), "", sessionID, blockID)
+	if err != nil {
+		welcome.Error = fmt.Sprintf("rex attach: %v", err)
+		json.NewEncoder(conn).Encode(welcome)
+		return
+	}
+	d.serveRexAttach(conn, r, hello, welcome, st, info)
+}
+
+// rexChildExited applies a terminal block's child_exited, reported on the
+// data stream, to the pane's state — the same exit the control stream's
+// child_exited event sets, applied here too since an attach's stream can
+// see it first. It is idempotent: an already-exited pane is left as is.
+func (d *Daemon) rexChildExited(sessionID, blockID string, exitCode int) {
+	d.mu.Lock()
+	pn := d.panes[blockID]
+	d.mu.Unlock()
+	if pn == nil {
+		return
+	}
+	pn.mu.Lock()
+	defer pn.mu.Unlock()
+	if pn.closed || pn.info.Status == proto.Exited {
+		return
+	}
+	pn.setStatus(proto.Exited)
+	pn.info.ExitCode = exitCode
+	if !pn.viewed() {
+		pn.info.Unread = true
+	}
+	d.changed()
+}

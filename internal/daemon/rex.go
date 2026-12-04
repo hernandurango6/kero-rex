@@ -15,6 +15,8 @@ import (
 	"kero/internal/build"
 	"kero/internal/proto"
 	"kero/internal/rexconn"
+
+	"github.com/egoist/mygo/plugins/terminal"
 )
 
 // This file is the rex-backed core of kerod: it drives rex server through
@@ -1213,6 +1215,11 @@ func (d *Daemon) connectRex() {
 		client.Close()
 		return
 	}
+	// The data plane's snapshot decoder needs libghostty-vt, the same
+	// library the local terminal emulator loads; and a block's
+	// child_exited on a data stream updates the pane it belongs to.
+	rexconn.GhosttyLibraryPath = terminal.LibraryPath
+	RexChildExited = d.rexChildExited
 	d.rex = b
 	d.log.Printf("rex: multiplexing over %s", ep)
 	// Adoption and the event stream wait for restore(): the sessions rex
