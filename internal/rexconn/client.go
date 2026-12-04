@@ -740,6 +740,8 @@ func (c *Client) handleEvent(data []byte) {
 }
 
 func (c *Client) deliverEvent(ev Event) {
+	c.eventsMu.Lock()
+	defer c.eventsMu.Unlock()
 	select {
 	case c.events <- ev:
 	default:
@@ -1026,7 +1028,9 @@ func (c *Client) Close() error {
 		err = conn.Close(websocket.StatusNormalClosure, "client closing")
 		conn.CloseNow()
 	}
+	c.eventsMu.Lock()
 	close(c.events)
+	c.eventsMu.Unlock()
 	return err
 }
 
