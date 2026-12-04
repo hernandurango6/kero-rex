@@ -1120,6 +1120,9 @@ func daemonCmd(args []string, host string) error {
 				fmt.Println("  it stops as you log out: loginctl enable-linger keeps it running")
 			}
 		}
+		if svc.Rex != "" {
+			fmt.Println("rex:", svc.Rex)
+		}
 		if l := settings.Load().Listen; len(l) > 0 {
 			fmt.Println("listening:", strings.Join(l, ", "))
 		}

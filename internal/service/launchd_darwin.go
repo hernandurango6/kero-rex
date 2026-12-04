@@ -136,6 +136,9 @@ func Restart() error { return launchctl("kill", "SIGTERM", domain()+"/"+label())
 // Get tells how the agent stands.
 func Get() Status {
 	st := Status{File: file(), Installed: Installed(), Linger: true}
+	// rex server's own status: the sessions' engine kerod delegates to,
+	// asked whether or not kerod runs as a service.
+	st.Rex = rexStatusText()
 	if !st.Installed {
 		return st
 	}
@@ -148,7 +151,6 @@ func Get() Status {
 			}
 		}
 	}
-	st.Rex = rexStatusText()
 	return st
 }
 

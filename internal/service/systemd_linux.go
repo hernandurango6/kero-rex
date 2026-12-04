@@ -202,14 +202,15 @@ func Get() Status {
 	if u, err := user.Current(); err == nil {
 		st.Linger = lingering(u.Username)
 	}
+	// rex server's own status: the sessions' engine kerod delegates to,
+	// asked whether or not kerod runs as a service.
+	st.Rex = rexStatusText()
 	if !st.Installed {
 		return st
 	}
 	out, _ := systemctl("is-active", Name()+".service")
 	st.Detail = out
 	st.Running = out == "active"
-	// rex server's own status: the sessions' engine kerod delegates to.
-	st.Rex = rexStatusText()
 	return st
 }
 
