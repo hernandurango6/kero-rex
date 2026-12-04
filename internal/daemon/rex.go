@@ -52,6 +52,7 @@ const (
 	rexMethodBlockClose        = "block.close"
 	rexMethodBlockMethod       = "block.method"
 	rexMethodBlockEvent        = "block.event"
+	rexMethodSessionAttachAll  = "session.attach_all"
 
 	rexTerminalCreator = "com.superlogical.terminal"
 	rexTerminalFlavor  = "com.superlogical.terminal.shell"
@@ -133,10 +134,16 @@ type rexSessionListResult struct {
 	Sessions []rexSessionSummary `json:"sessions"`
 }
 
-// newRexBackend wraps a connected rexAPI and adopts the sessions already
-// on the server, so a restarted kerod sees what rex restored.
+// newRexBackend wraps a connected rexAPI, subscribes to the server's
+// events, and adopts the sessions already on it, so a restarted kerod
+// sees what rex restored.
 func newRexBackend(d *Daemon, api rexAPI) (*rexBackend, error) {
 	b := &rexBackend{d: d, api: api, ctx: context.Background(), views: map[string]*rexView{}}
+	// scope "all": kero's model needs block_event (terminal title, pwd,
+	// process, status) as much as the session lifecycle events.
+	if err := b.attachAll(); err != nil {
+		return nil, fmt.Errorf("rex session.attach_all: %w", err)
+	}
 	var list rexSessionListResult
 	if err := b.api.Call(b.ctx, rexMethodSessionList, nil, &list); err != nil {
 		return nil, fmt.Errorf("rex session.list: %w", err)
@@ -615,16 +622,15 @@ func (b *rexBackend) readText(blockID string, scrollback bool, lines int) (strin
 }
 
 // blockCall invokes a terminal block method and returns its raw result.
+// block.method takes the method's short name ("write", "format"): the
+// block's creator scopes it, and a full name like
+// com.superlogical.terminal.format is not found.
 func (b *rexBackend) blockCall(sessionID, blockID, method string, args any) (json.RawMessage, error) {
 	call := map[string]any{
 		"session_id": sessionID,
 		"block_id":   blockID,
 		"method":     method,
 	}
-	// The block method's own name is the short terminal method; the args
-	// go under "args".
-	full := "com.superlogical.terminal." + method
-	call["method"] = full
 	if args != nil {
 		call["args"] = args
 	}
@@ -633,6 +639,15 @@ func (b *rexBackend) blockCall(sessionID, blockID, method string, args any) (jso
 		return nil, err
 	}
 	return out, nil
+}
+
+// attachAll subscribes this connection to every session's events, with
+// block events included: the scope "all" is the only one that carries
+// block_event, which the pane's status, title and directory come from.
+// rexconn reattaches on every reconnect through Options.OnConnect, since
+// a new connection is subscribed to nothing until it asks again.
+func (b *rexBackend) attachAll() error {
+	return b.api.Call(b.ctx, rexMethodSessionAttachAll, map[string]any{"event_scope": "all"}, nil)
 }
 
 // --- terminal events: keep pane.info current ---
@@ -1027,6 +1042,17 @@ func (d *Daemon) connectRex() {
 		Name:    "kerod",
 		Kind:    "cli",
 		Version: build.Version(),
+		// A reconnect is a new connection, subscribed to nothing: attach
+		// to every session's events again, once the backend exists. The
+		// first connect fires this before d.rex is set, and newRexBackend
+		// attaches itself for it.
+		OnConnect: func(*rexconn.Welcome) {
+			if b := d.rex; b != nil {
+				if err := b.attachAll(); err != nil {
+					d.log.Printf("rex: reattach after reconnect: %v", err)
+				}
+			}
+		},
 	})
 	if err != nil {
 		d.log.Printf("rex: %v (running kerod's own terminals)", err)
