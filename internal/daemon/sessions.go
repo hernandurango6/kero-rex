@@ -27,6 +27,9 @@ type session struct {
 	layout        *proto.Layout
 	focus, zoomed string
 	worktree      *proto.Worktree // made for it (proto.Session.Worktree)
+	// rex is the rex-server session this session's blocks live in, ""
+	// for one kerod multiplexes itself. Its id is the session's id.
+	rex string
 }
 
 // state returns what the subscribers see.
@@ -86,6 +89,19 @@ func (d *Daemon) findPaneLocked(id string) *pane {
 		return p
 	}
 	return nil
+}
+
+// sessionByID returns a session's proto.Session by id, taking the lock
+// sessionInfo needs. It is the read the rex backend and RPC handlers use
+// when they only have the id.
+func (d *Daemon) sessionByID(id string) (proto.Session, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s := d.findSessionLocked(id)
+	if s == nil {
+		return proto.Session{}, fmt.Errorf("no session %q", id)
+	}
+	return d.sessionInfo(s), nil
 }
 
 // findSessionLocked finds a session by id, a unique prefix of it, its
@@ -288,6 +304,9 @@ func (d *Daemon) create(p proto.CreateParams) (proto.Session, error) {
 		return proto.Session{}, errors.New("kerod is shutting down")
 	}
 	d.mu.Unlock()
+	if d.rex != nil {
+		return d.rex.create(p)
+	}
 	if p.Split != "" {
 		return d.split(p)
 	}
@@ -421,6 +440,9 @@ func (d *Daemon) split(p proto.CreateParams) (proto.Session, error) {
 
 // removePane closes a pane; its session goes with its last pane.
 func (d *Daemon) removePane(id string) error {
+	if d.rex != nil {
+		return d.rex.closePane(id)
+	}
 	d.mu.Lock()
 	p := d.panes[id]
 	if p == nil {
@@ -486,6 +508,9 @@ func (d *Daemon) removeHistory(id string) {
 
 // removeSession closes a session and its panes.
 func (d *Daemon) removeSession(ref string) error {
+	if d.rex != nil {
+		return d.rex.closeSession(ref)
+	}
 	d.mu.Lock()
 	s := d.findSessionLocked(ref)
 	if s == nil {
@@ -536,6 +561,16 @@ func (d *Daemon) move(p proto.MoveParams) error {
 		at = j + 1
 	}
 	d.sessions = slices.Insert(d.sessions, at, s)
+	// Tell rex the new order, so `rex ls` agrees; best-effort.
+	if d.rex != nil {
+		// The session now after s in the order is what rex should place
+		// s before; none means the end.
+		before := ""
+		if at+1 < len(d.sessions) {
+			before = d.sessions[at+1].id
+		}
+		go d.rex.reorder(s.id, before)
+	}
 	return nil
 }
 
