@@ -36,6 +36,12 @@ func TestParseAddr(t *testing.T) {
 		{"https://build.tail1234.ts.net", "https://build.tail1234.ts.net", "https", "", "build.tail1234.ts.net", ""},
 		{"devbox?kero=/opt/kero/kero", "devbox?kero=%2Fopt%2Fkero%2Fkero", "ssh", "", "devbox", ""},
 		{"devbox?kero=C:/kero/kero.exe", "devbox?kero=C%3A%2Fkero%2Fkero.exe", "ssh", "", "devbox", ""},
+		{"rex://me@build.example.com", "rex://me@build.example.com", "rex", "me", "build.example.com", ""},
+		{"rex://me@build.example.com:2222", "rex://me@build.example.com:2222", "rex", "me", "build.example.com", "2222"},
+		{"rex://me@build.example.com/run/kero/kerod.sock", "rex://me@build.example.com/run/kero/kerod.sock", "rex", "me", "build.example.com", ""},
+		{"ssh://me@build.example.com/run/kero/kerod.sock", "rex://me@build.example.com/run/kero/kerod.sock", "rex", "me", "build.example.com", ""},
+		{"rex+unix:///run/kero/kerod.sock", "rex+unix:///run/kero/kerod.sock", "rex+unix", "", "", ""},
+		{"rex+tcp://build:7373", "rex+tcp://build:7373", "rex+tcp", "", "build", "7373"},
 	} {
 		a, err := ParseAddr(c.in)
 		if err != nil {
@@ -52,9 +58,10 @@ func TestParseAddr(t *testing.T) {
 			t.Errorf("%q: read back %+v, %v", c.in, b, err)
 		}
 	}
-	for _, bad := range []string{"", "ftp://x", "-oProxyCommand=evil", "ssh://-x", "me:secret@host", "http://", "a b", "devbox/path", "http://x?kero=y", "host:port",
+	for _, bad := range []string{"", "ftp://x", "-oProxyCommand=evil", "ssh://-x", "me:secret@host", "http://", "a b", "devbox path", "http://x?kero=y", "host:port",
 		"host:0", "host:65536", "host:99999", "http://host:0", "host:99999999999999999999",
-		"dev$(id)box", "ssh://a;b@host", "x@host's", "host?kero=relative/kero", "host?kero=/opt/it's/kero", "wsl://Ubuntu;rm", "host?kero=C:", "host?kero=C:kero.exe", "host?kero=C:/a b/kero.exe", "host?kero=1:/kero"} {
+		"dev$(id)box", "ssh://a;b@host", "x@host's", "host?kero=relative/kero", "host?kero=/opt/it's/kero", "wsl://Ubuntu;rm", "host?kero=C:", "host?kero=C:kero.exe", "host?kero=C:/a b/kero.exe", "host?kero=1:/kero",
+		"rex+unix://", "rex+unix://host/path", "rex://", "rex:///only/path"} {
 		if a, err := ParseAddr(bad); err == nil {
 			t.Errorf("%q read as %+v", bad, a)
 		}

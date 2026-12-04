@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Sessions run on rex server.** kerod now multiplexes kero sessions and
+  panes over a rex server instead of spawning its own terminals: create,
+  split, close, focus, zoom, send and read all go through rex, and a
+  kerod restart adopts the sessions rex restored rather than starting them
+  again. Attach is the block's live stream — the screen's snapshot, then
+  output as it happens — with resize, input and theme over the same
+  connection. When no rex server answers, kerod falls back to its own
+  terminals as before; `REX_SERVER=off` keeps it there on purpose.
+- The server build installs rex beside kerod and `kero daemon status`
+  reports the rex server's version and state. Remote hosts (`rex://`,
+  `rex+unix://`, `rex+tcp://`, and `ssh://` reaching a rex) run their
+  sessions on rex too; see docs/remote.md.
+
 ## 2.1.36
 
 - **New sessions start in** in Settings › General takes a folder of your

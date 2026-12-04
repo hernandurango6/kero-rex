@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -20,12 +21,17 @@ func file() string {
 }
 
 // unit is the unit that runs exe's kerod. It starts kerod again whenever
-// it ends, as after the restart an update asks for (host.restart).
+// it ends, as after the restart an update asks for (host.restart). It
+// depends on rex server, which the thin kerod delegates its sessions to:
+// rex.socket is wanted so rex starts on first use, and rex.service is
+// after it, so kerod starts once rex answers.
 func unit(exe string) string {
 	return fmt.Sprintf(`# Kero's daemon, which runs the sessions: written by kero daemon install-service.
 [Unit]
 Description=Kero sessions (kerod)
 Documentation=https://github.com/egoist/kero/blob/main/docs/remote.md
+After=rex.service rex.socket
+Wants=rex.socket
 
 [Service]
 Type=simple
@@ -63,13 +69,23 @@ func systemctl(args ...string) (string, error) {
 
 // Install writes the unit for exe, enables it and starts it. A kerod
 // already running, which the app or a bridge started, is stopped first
-// (stop): the service's starts its sessions again.
+// (stop): the service's starts its sessions again. Rex server is set up
+// first, since the thin kerod delegates its sessions to it.
 func Install(exe string, stop func() error) error {
 	if _, err := exec.LookPath("systemctl"); err != nil {
 		return ErrUnsupported
 	}
 	if _, err := systemctl("show-environment"); err != nil {
 		return fmt.Errorf("no systemd user session to run kerod in: %w", err)
+	}
+	// rex server install sets up rex as a service of the user's; it needs
+	// no sudo. If rex is missing or its install fails, kerod's unit still
+	// goes in: rex may be installed another way, and a missing rex is the
+	// user's to fix, said in the status.
+	if err := EnsureRex(context.Background()); err != nil {
+		// Not fatal: kerod's unit depends on rex, and systemd starts it
+		// when rex does. The error is logged by the caller's status.
+		_ = err
 	}
 	if err := os.MkdirAll(filepath.Dir(file()), 0o755); err != nil {
 		return err
@@ -186,6 +202,9 @@ func Get() Status {
 	if u, err := user.Current(); err == nil {
 		st.Linger = lingering(u.Username)
 	}
+	// rex server's own status: the sessions' engine kerod delegates to,
+	// asked whether or not kerod runs as a service.
+	st.Rex = rexStatusText()
 	if !st.Installed {
 		return st
 	}

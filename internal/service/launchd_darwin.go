@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"os"
@@ -65,8 +66,15 @@ func launchctl(args ...string) error {
 
 // Install writes the agent for exe and loads it. A kerod already running,
 // which the app or a bridge started, is stopped first (stop): the
-// agent's starts its sessions again.
+// agent's starts its sessions again. Rex server is set up first, since
+// the thin kerod delegates its sessions to it.
 func Install(exe string, stop func() error) error {
+	// rex server install sets up rex as a service of the user's; it needs
+	// no sudo. If rex is missing or its install fails, kerod's agent still
+	// goes in: rex may be installed another way.
+	if err := EnsureRex(context.Background()); err != nil {
+		_ = err
+	}
 	if err := os.MkdirAll(filepath.Dir(file()), 0o755); err != nil {
 		return err
 	}
@@ -128,6 +136,9 @@ func Restart() error { return launchctl("kill", "SIGTERM", domain()+"/"+label())
 // Get tells how the agent stands.
 func Get() Status {
 	st := Status{File: file(), Installed: Installed(), Linger: true}
+	// rex server's own status: the sessions' engine kerod delegates to,
+	// asked whether or not kerod runs as a service.
+	st.Rex = rexStatusText()
 	if !st.Installed {
 		return st
 	}

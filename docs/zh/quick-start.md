@@ -52,7 +52,7 @@ kero new -n fix-login -- claude
 
 ## 退出也不丢失任何内容
 
-按 <kbd>⌘</kbd> <kbd>Q</kbd>。你的会话会继续在 kerod 中运行。再次打开 Kero，它们都还在，回滚缓冲也完好无损。
+按 <kbd>⌘</kbd> <kbd>Q</kbd>。你的会话会继续在 rex 服务器上运行。再次打开 Kero，它们都还在，回滚缓冲也完好无损。`rex ls` 也能列出它们。
 
 ## 下一步
 

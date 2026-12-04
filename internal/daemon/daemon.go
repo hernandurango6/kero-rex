@@ -74,10 +74,16 @@ type Daemon struct {
 	viewed atomic.Pointer[string]
 	// theme is the colors of the client that last told them, which the
 	// panes answer programs' questions about the colors with.
-	theme    atomic.Pointer[terminal.Theme]
-	git      *gitFollow
-	convs    convStore
-	net      *listeners
+	theme atomic.Pointer[terminal.Theme]
+	git   *gitFollow
+	convs convStore
+	net   *listeners
+	// rex multiplexes sessions and panes over a rex server when set;
+	// nil runs kerod's own terminals, the path before rex.
+	rex *rexBackend
+	// rexMeta is the saved session metadata restore() stashed for the
+	// rex backend, by session id, when multiplexing through rex.
+	rexMeta  map[string]savedSession
 	changeCh chan struct{}
 	saveCh   chan struct{}
 	quit     chan struct{}
@@ -211,7 +217,17 @@ func Run(opts Options) error {
 	// own, which no program kerod starts may get.
 	d.net = d.listen()
 	d.loadConversations()
+	// Connect before restore so restore knows sessions multiplex through
+	// rex: it then keeps only the metadata rex can't — names, projects,
+	// worktrees, agent sessions — for the backend to apply as it adopts.
+	// Adoption and the event stream start after restore, once that
+	// metadata is stashed; events queue on the client's channel meanwhile.
+	d.connectRex()
 	d.restore()
+	if d.rex != nil {
+		d.rex.adoptAll()
+		go d.rex.eventLoop()
+	}
 
 	signal.Ignore(syscall.SIGPIPE)
 	// SIGHUP is caught, on a channel nothing reads, not ignored: kerod
@@ -797,6 +813,13 @@ func (d *Daemon) serveAttach(conn net.Conn, r *bufio.Reader, hello proto.Hello, 
 	if s == nil {
 		welcome.Error = "no session " + hello.Session
 		json.NewEncoder(conn).Encode(welcome)
+		return
+	}
+	// A rex-backed pane has no local terminal: its attach is the block's
+	// data stream, which serveRexAttach serves. A local pane falls
+	// through to the mirror path below.
+	if sessionID, blockID, info, ok := s.rexAttachTarget(); ok {
+		d.serveRexPaneAttach(conn, r, hello, welcome, sessionID, blockID, info)
 		return
 	}
 	a := newAttachment(conn)

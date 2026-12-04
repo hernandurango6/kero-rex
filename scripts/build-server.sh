@@ -6,6 +6,10 @@
 # .tar.gz, named as update.Asset names it; and the install scripts, with
 # the version of mygo.json in them. It needs go, jq, curl and zip.
 #
+# The archive carries only kero: rex server is installed by the install
+# scripts (install-server.sh/.ps1), from rex's own packages, not from this
+# archive, and updates itself as rex's packages do.
+#
 #   sh scripts/build-server.sh [os/arch ...]
 set -eu
 

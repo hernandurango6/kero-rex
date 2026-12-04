@@ -2,6 +2,12 @@
 // place: it downloads the archive of a version from Kero's releases,
 // checks it against the key the app's own updates are signed with, and
 // puts it where the running one is, which a restart of kerod then runs.
+//
+// Rex is updated by its own means, not by this package: the rex package
+// (apt, dnf, pacman, apk, the install script's repository) or `rex`
+// itself where it manages its own updates. Kero never replaces rex; a
+// host's rex is whatever the user installed, and the thin kerod only
+// needs a rex new enough for the API it speaks (revision 24 today).
 package update
 
 import (

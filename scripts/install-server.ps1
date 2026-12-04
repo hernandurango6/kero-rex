@@ -89,7 +89,7 @@ function Uninstall-Kero {
 	if (Test-Path -LiteralPath $lib) {
 		Write-Output "Some of $lib is still running: remove it once Kero there is done."
 	} else {
-		Write-Output "Removed Kero from $lib. Your settings and data stay in $env:APPDATA\kero."
+		Write-Output "Removed Kero from $lib. Your settings and data stay in $env:APPDATA\kero. rex server stays installed: it is yours, not Kero's. Remove it with rex server uninstall."
 	}
 }
 
@@ -186,6 +186,68 @@ function Install-Kero {
 		Write-Output "Added $lib to your PATH, for the terminals and SSH connections that start from now on."
 	}
 	if (-not (($env:Path -split ';') | Where-Object { $_ -and (Same-Dir $_ $lib) })) { $env:Path = "$env:Path;$lib" }
+
+	# Rex server: the sessions' engine, which kerod delegates to. Installed
+	# for the user: WinGet's MSI for every account, or the zip for this
+	# one; rex server install then sets it up as a service.
+	function Install-Rex {
+		if (Get-Command rex -ErrorAction SilentlyContinue) { return $true }
+		Write-Output 'Installing rex server'
+		# WinGet's MSI is the recommended way; it needs administrator rights
+		# for the source, so the zip is the fallback for a user install.
+		if (Get-Command winget -ErrorAction SilentlyContinue) {
+			try {
+				winget source add --name rex --arg https://pkgs.superlogical.com/rex/winget --type Microsoft.Rest --explicit 2>$null | Out-Null
+				winget install Superlogical.RexServer --source rex --installer-type msi --accept-source-agreements --accept-package-agreements 2>$null | Out-Null
+				if (Get-Command rex -ErrorAction SilentlyContinue) { return $true }
+			} catch { }
+		}
+		# The zip: rex.exe and its files into ~/.local/bin, on the user PATH.
+		$rexDir = Join-Path $env:LOCALAPPDATA 'Programs\rex'
+		$rexArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
+		$zipUrl = "https://blob.superlogical.com/download/rex/stable/latest/rex-windows-$rexArch.zip"
+		try {
+			$rexWork = Join-Path ([IO.Path]::GetTempPath()) ("rex-install-" + [Guid]::NewGuid().ToString('N'))
+			New-Item -ItemType Directory -Force -Path $rexWork | Out-Null
+			try {
+				$zip = Join-Path $rexWork 'rex.zip'
+				Fetch $zipUrl $zip
+				Expand-Archive -LiteralPath $zip -DestinationPath $rexDir -Force
+			} finally {
+				Remove-Item -LiteralPath $rexWork -Recurse -Force -ErrorAction SilentlyContinue
+			}
+			# The zip holds rex.exe and OpenConsole.exe, at its root or in
+			# one folder: the PATH gets whichever folder holds rex.exe.
+			$rexExe = Get-ChildItem -LiteralPath $rexDir -Filter rex.exe -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+			if ($rexExe) {
+				$rexHome = $rexExe.DirectoryName
+				$parts = @((Get-UserPath) -split ';' | Where-Object { $_ })
+				if (-not ($parts | Where-Object { Same-Dir $_ $rexHome })) {
+					Set-UserPath ($parts + $rexHome)
+				}
+				if (-not (($env:Path -split ';') | Where-Object { $_ -and (Same-Dir $_ $rexHome) })) { $env:Path = "$env:Path;$rexHome" }
+				return $true
+			}
+		} catch { }
+		return $false
+	}
+
+	if (-not $NoService) {
+		if (Install-Rex) {
+			# rex server install sets up rex as a service of the user's:
+			# a Windows Service, which needs administrator rights, or a
+			# sign-in entry with --user.
+			& rex server install --user 2>$null | Out-Null
+			if ($LASTEXITCODE -ne 0) { Write-Output 'rex server install did not run: rex starts as kerod connects.' }
+		} else {
+			Write-Output 'rex is not installed: kerod cannot run its sessions. Install rex from https://www.superlogical.com/rex/docs/windows/installation'
+		}
+	} else {
+		Install-Rex | Out-Null
+		if (-not (Get-Command rex -ErrorAction SilentlyContinue)) {
+			Write-Output 'rex is not installed: kerod cannot run its sessions.'
+		}
+	}
 
 	$running = $false
 	if ($upgrade) {
