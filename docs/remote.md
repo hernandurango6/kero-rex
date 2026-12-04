@@ -56,15 +56,23 @@ An address says how to reach a host. Kero takes the same address in Settings, in
 | Address | How |
 | --- | --- |
 | `devbox`, `me@devbox`, `me@devbox:2222`, `ssh://me@devbox` | SSH, with your `~/.ssh/config`, keys and agent |
+| `rex://me@devbox`, `rex://me@devbox/run/kero/kerod.sock` | The thin kerod's socket on a host that runs rex server, forwarded over SSH |
 | `wsl://Ubuntu`, `wsl://` | A WSL distribution of this Windows PC, through `wsl.exe` |
 | `http://devbox:7373` | kerod's listener on a tailnet address (see [Tailscale](#tailscale)) |
 | `https://devbox.tail1234.ts.net` | kerod behind Tailscale Serve |
+| `rex+unix:///path/to/kerod.sock`, `rex+tcp://host:port` | The thin kerod's socket or listener directly |
 
 Kero opens one connection per host and carries everything over it: the sidebar's state, every pane you look at, and the CLI's commands. The connection is compressed, and a heartbeat notices a dead link within seconds. When a link drops, as when a laptop sleeps, the host's sessions stay in the sidebar, faded, and Kero reconnects on its own, waiting longer between tries up to a minute.
 
+### How a host runs its sessions
+
+A host's sessions run in **rex server**, which the host installs beside Kero. Kero's own `kerod` there is a thin compatibility layer: it speaks the same protocol to your app and CLI as it always has, and delegates every terminal, split and scrollback to rex over its API. You see rex's sessions in the sidebar, `rex ls` on the host lists what Kero created, and `kero` inside a remote pane still works, as it talks to that host's kerod.
+
+This is the same model on every machine: the host runs rex server and a thin kerod that uses it, whether it is a server you installed with `install-server.sh` or a computer with the Kero app. rex server is what keeps sessions alive when you disconnect; kerod is only the adapter.
+
 ### SSH
 
-Over SSH, Kero runs `kero __bridge` on the host, which starts kerod there if it isn't running and passes the connection to it. There is nothing to set up on the host beyond Kero itself, the app or the server build, and nothing listens on the network.
+Over SSH, Kero runs `kero __bridge` on the host, which starts kerod there if it isn't running and passes the connection to it. There is nothing to set up on the host beyond Kero itself, the app or the server build, and nothing listens on the network. `rex://` reaches the same host another way: it forwards the thin kerod's socket over SSH directly, with no bridge, for a host whose kerod runs as a service.
 
 Kero never prompts for anything over SSH, as there's no one to answer in the app:
 
@@ -73,6 +81,12 @@ Kero never prompts for anything over SSH, as there's no one to answer in the app
 - **Password logins** aren't supported. Use a key.
 
 Kero looks for `kero` on the host in `~/.local/bin` (on Windows, `%LOCALAPPDATA%\Programs\kero-server`), the desktop app and its command line tool, and your `PATH`. If yours is elsewhere, name it in the address: `me@devbox?kero=/opt/kero/kero`, or on Windows `me@pc?kero=C:/kero/kero.exe`.
+
+### rex:// and rex+ addresses
+
+`rex://user@host` forwards the thin kerod's socket on the host over SSH, so no `__bridge` runs there. It is the form for a host that runs rex server and its kerod as a service: the socket is the service's, not something a bridge starts on demand. The path after the host names the socket, as `rex://me@devbox/run/kero/kerod.sock`; without one, Kero asks the host where its kerod listens, as `kero daemon serve` sets it up, usually `~/.config/kero/kerod.sock`. This needs the host's kerod running already.
+
+`rex+unix:///path/to/kerod.sock` and `rex+tcp://host:port` name the thin kerod's socket or listener directly, for a host on this machine or one already forwarded. They are how a script reaches a kerod without SSH.
 
 ### Windows hosts
 
@@ -120,13 +134,15 @@ kerod follows `listen` and `listen-allow` as they change, and a listener turned 
 
 ## Running kerod as a service
 
-A host with the app starts kerod as the app opens, or as Kero connects over SSH. On a server, run kerod as a service of your own, so that it starts with the machine and keeps your sessions running while no one is logged in. The install scripts do this for you. On a Mac, the service is a launchd agent, which runs while you're logged in to the Mac, so keep a session logged in there; the script installs it when you are. On Windows, it's a Task Scheduler task, which starts kerod as you log on.
+A host with the app starts kerod as the app opens, or as Kero connects over SSH. On a server, run kerod as a service of your own, so that it starts with the machine and keeps your sessions running while no one is logged in. The install scripts do this for you, and they install rex server first, since the thin kerod delegates its sessions to it. On a Mac, the service is a launchd agent, which runs while you're logged in to the Mac, so keep a session logged in there; the script installs it when you are. On Windows, it's a Task Scheduler task, which starts kerod as you log on.
 
 ```sh
 kero daemon install-service      # a systemd user unit, a launchd agent on macOS, a task on Windows
 kero daemon status               # how it runs, and where it listens
 kero daemon uninstall-service
 ```
+
+`install-service` first makes sure rex server runs as a service of yours: `rex server install` on Linux (a systemd user unit with socket activation, no sudo) and `rex server install --user` on Windows (a sign-in entry). The kerod unit then depends on rex's, so kerod starts once rex answers. `kero daemon status` shows both.
 
 On Linux this first enables lingering (`loginctl enable-linger`), which keeps your services running after you log out. Without it, a service would stop as your last SSH session ends, which a kerod started on demand outlives, so `install-service` refuses to go on without it. If your system asks an administrator for lingering, ask them to run `sudo loginctl enable-linger <you>`, or install the service anyway with `--no-linger`.
 
@@ -164,6 +180,10 @@ The app and a host can run different versions of Kero. When the host runs an old
 - Kero updates an install of its install scripts. If you installed Kero on the host another way, update it the way you installed it.
 - A host running the Kero desktop app takes updates from your other machines once you let it: on that computer, turn on **Settings › Hosts › Let them update Kero here** (`remote-updates = true`). The app there then updates to the newest release, relaunches, and restarts kerod. Until then, update it on that computer.
 
+**Rex updates on its own,** not through Kero. The rex package (apt, dnf, pacman, apk, the install script's repository, or WinGet on Windows) or `rex` itself where it manages its own updates keeps it current; Kero never replaces rex, and the thin kerod only needs a rex new enough for the API it speaks. A host's rex is whatever the user installed. To update rex on a host, update it the way it was installed: `rex` commands where rex manages its own, the package manager where a package does, or the rex install script again.
+
+Restarting kerod restarts the thin layer, not rex: rex keeps its sessions and their programs running, and kerod reconnects to them where they were. Restarting rex itself (`rex server stop`, a package upgrade, a reboot) ends its sessions' programs; rex brings the sessions back on its next start, with their history, as [Session Restore](https://www.superlogical.com/rex/docs/features/session-restore) describes.
+
 From the command line:
 
 ```sh
@@ -197,6 +217,8 @@ The app and the CLI share one list of hosts, the configuration's `host` keys:
 host = devbox=me@devbox
 host = build=ssh://ci@build.lab:2222 remote-control
 host = ubuntu=wsl://Ubuntu
+host = rack=rack.tail1234.ts.net:7373
+host = localrex=rex+unix://$HOME/.config/kero/kerod.sock
 ```
 
 | Variable | What it does |
@@ -215,5 +237,6 @@ host = ubuntu=wsl://Ubuntu
 ## Limits
 
 - The server build is for Linux, with glibc 2.28 or later, macOS and Windows 10 (1809) or later, on x86-64 and ARM64. A machine with the Kero app needs no server build. On a Linux host with an older glibc, install-server.sh says so and installs nothing.
+- rex server itself supports Linux (glibc 2.26 or later, or musl on Alpine), macOS, Windows 10 (1809) or later, and FreeBSD, on x86-64 and ARM64; a host needs rex installed for the thin kerod to run its sessions.
 - Dragging files onto a remote pane pastes your computer's paths. Paste them instead.
 - One host has one account. Login servers, where several people reach their own accounts on one machine, are planned.

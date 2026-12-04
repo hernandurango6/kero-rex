@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -110,11 +111,19 @@ func schtasks(args ...string) error {
 
 // Install registers the task for exe and starts it. A kerod already
 // running, which the app or a bridge started, is stopped first (stop):
-// the task's starts its sessions again.
+// the task's starts its sessions again. Rex server is set up first,
+// since the thin kerod delegates its sessions to it.
 func Install(exe string, stop func() error) error {
 	u, err := user.Current()
 	if err != nil {
 		return err
+	}
+	// rex server install sets up rex as a service of the user's; on
+	// Windows it needs an administrator's terminal for the service, or
+	// --user for a sign-in entry. If rex is missing or its install
+	// fails, kerod's task still goes in.
+	if err := EnsureRex(context.Background()); err != nil {
+		_ = err
 	}
 	if err := os.MkdirAll(filepath.Dir(file()), 0o700); err != nil {
 		return err
@@ -211,5 +220,6 @@ func Get() Status {
 			st.Detail += ", running"
 		}
 	}
+	st.Rex = rexStatusText()
 	return st
 }

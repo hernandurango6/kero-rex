@@ -31,7 +31,7 @@ func InstallCommand(a Addr, version string, batch bool) (*exec.Cmd, error) {
 	}
 	var cmd *exec.Cmd
 	switch a.Scheme {
-	case "ssh":
+	case "ssh", "rex":
 		run := "sh -c " + shellQuote(shInstall(version))
 		if Windows(a) {
 			run = encodedPowerShell(powershellInstall(version))
@@ -114,7 +114,7 @@ func installSSH(a Addr, batch bool) []string {
 // sh there, which they have not. A connection finds it too. It may ask as
 // an install does, and fails as it would.
 func FindShell(a Addr, batch bool) error {
-	if a.Scheme != "ssh" || Windows(a) {
+	if (a.Scheme != "ssh" && a.Scheme != "rex") || Windows(a) {
 		return nil
 	}
 	cmd := exec.Command(SSHCommand(), append(installSSH(a, batch), "--", a.Host, "sh -c 'exit 0'")...)

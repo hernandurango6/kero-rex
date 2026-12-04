@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -199,6 +200,12 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 // with a passphrase needs the agent, and a host's key needs trusting in a
 // terminal first. It notices a dead link itself, as the mux does.
 func sshArgs(a Addr) []string {
+	return append(sshOptions(a), "--", a.Host, bridgeCommand(a, hostShell(a)))
+}
+
+// sshOptions are the ssh options an ssh connection to a takes: its port
+// and user, BatchMode for no prompting, and the keepalives.
+func sshOptions(a Addr) []string {
 	args := []string{"-T",
 		"-o", "BatchMode=yes",
 		"-o", "ConnectTimeout=15",
@@ -213,7 +220,7 @@ func sshArgs(a Addr) []string {
 	if a.User != "" {
 		args = append(args, "-l", a.User)
 	}
-	return append(args, "--", a.Host, bridgeCommand(a, hostShell(a)))
+	return args
 }
 
 // SSHCommand is the program that runs ssh: $KERO_SSH, else ssh.
@@ -225,9 +232,22 @@ func SSHCommand() string {
 }
 
 // transport opens the byte stream to a host that a remote connection runs
-// over.
+// over. It is always the thin kerod's proto socket or listener, whichever
+// address names it: rex://, rex+unix:// and rex+tcp:// name it directly or
+// through SSH on a host that runs rex server; ssh, wsl and http(s) reach
+// it through the bridge or kerod's own listeners as before.
 func transport(ctx context.Context, a Addr, client string) (io.ReadWriteCloser, error) {
 	switch a.Scheme {
+	case "rex+unix":
+		// The thin kerod's unix socket on a host that runs rex server.
+		return dialUnix(ctx, a.Path)
+	case "rex+tcp":
+		// The thin kerod's TCP listener on a host that runs rex server.
+		return net.DialTimeout("tcp", a.hostPort(), 15*time.Second)
+	case "rex":
+		// The thin kerod's socket on a host that runs rex server,
+		// forwarded over SSH.
+		return transportRexSSH(ctx, a, client)
 	case "ssh":
 		return startBridge(exec.Command(SSHCommand(), sshArgs(a)...), true)
 	case "wsl":
@@ -242,33 +262,133 @@ func transport(ctx context.Context, a Addr, client string) (io.ReadWriteCloser, 
 		args = append(args, "--exec", "sh", "-c", bridgeScript(a, "wsl"))
 		return startBridge(exec.Command("wsl.exe", args...), false)
 	case "http", "https":
-		scheme := "ws"
-		if a.Scheme == "https" {
-			scheme = "wss"
-		}
-		if client == "" {
-			client = "Kero"
-		}
-		h := http.Header{}
-		h.Set(ClientHeader, client)
-		opts := &websocket.DialOptions{
-			HTTPHeader:      h,
-			CompressionMode: websocket.CompressionDisabled, // ours is across the mux
-		}
-		if a.Scheme == "http" {
-			opts.HTTPClient = &http.Client{Transport: &http.Transport{DialContext: dialTailnet}}
-		}
-		ws, resp, err := websocket.Dial(ctx, scheme+"://"+a.hostPort()+MuxPath, opts)
-		if err != nil {
-			if resp != nil && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized) {
-				return nil, fmt.Errorf("%w: %s", ErrAuth, httpError(resp, err))
-			}
-			return nil, err
-		}
-		ws.SetReadLimit(64 << 20)
-		return websocket.NetConn(context.Background(), ws, websocket.MessageBinary), nil
+		return transportKeroHTTP(ctx, a, client)
 	}
 	return nil, fmt.Errorf("no way to reach %s", a)
+}
+
+// dialUnix connects to a unix socket.
+func dialUnix(ctx context.Context, path string) (net.Conn, error) {
+	var d net.Dialer
+	return d.DialContext(ctx, "unix", path)
+}
+
+// transportRexSSH forwards the thin kerod's socket on the host over SSH
+// and returns the local end. The socket is the one the address names
+// (Path), else the kerod's own, which proto.SocketPath has on the host:
+// ~/.config/kero/kerod.sock, or KERO_SOCKET when the host's environment
+// sets it. The remote path is resolved by the host's shell first, since
+// ssh's -L takes it literally.
+func transportRexSSH(ctx context.Context, a Addr, client string) (io.ReadWriteCloser, error) {
+	remoteSock := a.Path
+	if remoteSock == "" || remoteSock == "/" {
+		var err error
+		remoteSock, err = keroSocketOnHost(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+	}
+	localSock, err := forwardSSH(ctx, a, remoteSock)
+	if err != nil {
+		return nil, err
+	}
+	return dialUnix(ctx, localSock)
+}
+
+// keroSocketOnHost asks the host for the thin kerod's socket: KERO_SOCKET
+// when its environment sets it, else ~/.config/kero/kerod.sock, as
+// proto.SocketPath has it there. It runs one ssh command to expand them.
+func keroSocketOnHost(ctx context.Context, a Addr) (string, error) {
+	// The host's sh expands the variables proto.Dir/SocketPath read:
+	// KERO_SOCKET wins, then KERO_HOME's kerod.sock, then the config
+	// dir's. XDG_CONFIG_HOME is the config dir's base on Linux.
+	args := append(sshOptions(a), "--", a.Host,
+		`sh -c 'if [ -n "$KERO_SOCKET" ]; then printf %s "$KERO_SOCKET"; `+
+			`elif [ -n "$KERO_HOME" ]; then printf %s "$KERO_HOME/kerod.sock"; `+
+			`elif [ -n "$XDG_CONFIG_HOME" ]; then printf %s "$XDG_CONFIG_HOME/kero/kerod.sock"; `+
+			`else printf %s "$HOME/.config/kero/kerod.sock"; fi'`)
+	cmd := exec.CommandContext(ctx, SSHCommand(), args...)
+	cmd.Env = sshEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("finding kerod's socket on %s: %w", a.Host, err)
+	}
+	sock := strings.TrimSpace(string(out))
+	if sock == "" {
+		return "", fmt.Errorf("no kerod socket on %s", a.Host)
+	}
+	return sock, nil
+}
+
+// forwardSSH opens an SSH connection that forwards a remote unix socket
+// to a local one, and returns the local socket path. It runs ssh -N -L
+// with the socket on both ends (OpenSSH 6.7+).
+func forwardSSH(ctx context.Context, a Addr, remoteSock string) (string, error) {
+	dir, err := os.MkdirTemp("", "kero-remote-")
+	if err != nil {
+		return "", err
+	}
+	localSock := filepath.Join(dir, "kerod.sock")
+	args := append(sshOptions(a),
+		"-N",
+		"-L", localSock+":"+remoteSock,
+		"--", a.Host)
+	cmd := exec.CommandContext(ctx, SSHCommand(), args...)
+	cmd.Env = sshEnv()
+	hideWindow(cmd)
+	if err := cmd.Start(); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	// The forward's local socket appears when ssh has connected; wait
+	// for it, as the connection's handshake would.
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if _, err := os.Stat(localSock); err == nil {
+			return localSock, nil
+		}
+		if time.Now().After(deadline) {
+			cmd.Process.Kill()
+			os.RemoveAll(dir)
+			return "", errors.New("ssh forward did not open the socket")
+		}
+		select {
+		case <-ctx.Done():
+			cmd.Process.Kill()
+			os.RemoveAll(dir)
+			return "", ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// transportKeroHTTP opens a WebSocket to kerod's own listener.
+func transportKeroHTTP(ctx context.Context, a Addr, client string) (io.ReadWriteCloser, error) {
+	scheme := "ws"
+	if a.Scheme == "https" {
+		scheme = "wss"
+	}
+	if client == "" {
+		client = "Kero"
+	}
+	h := http.Header{}
+	h.Set(ClientHeader, client)
+	opts := &websocket.DialOptions{
+		HTTPHeader:      h,
+		CompressionMode: websocket.CompressionDisabled, // ours is across the mux
+	}
+	if a.Scheme == "http" {
+		opts.HTTPClient = &http.Client{Transport: &http.Transport{DialContext: dialTailnet}}
+	}
+	ws, resp, err := websocket.Dial(ctx, scheme+"://"+a.hostPort()+MuxPath, opts)
+	if err != nil {
+		if resp != nil && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized) {
+			return nil, fmt.Errorf("%w: %s", ErrAuth, httpError(resp, err))
+		}
+		return nil, err
+	}
+	ws.SetReadLimit(64 << 20)
+	return websocket.NetConn(context.Background(), ws, websocket.MessageBinary), nil
 }
 
 func httpError(resp *http.Response, err error) string {

@@ -12,4 +12,8 @@ func Uninstall() error                   { return nil }
 func Start() error                       { return ErrUnsupported }
 func Restart() error                     { return ErrUnsupported }
 func Stop() error                        { return ErrUnsupported }
-func Get() Status                        { return Status{} }
+
+// Get tells how rex stands, the sessions' engine, where it runs.
+func Get() Status {
+	return Status{Rex: rexStatusText()}
+}

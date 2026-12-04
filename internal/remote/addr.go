@@ -3,15 +3,30 @@
 // every stream a client needs (proto.MuxHello), and Server answers one,
 // for `kero __bridge` and kerod's network listeners.
 //
-// Three ways reach a host:
+// The transport to the host is the same proto it always was: a yamux
+// session over the byte stream Dial opens. What rex changes is the host
+// side: kerod there is the thin compatibility layer that speaks proto to
+// clients and rex's API to its sessions. An address therefore names the
+// kerod's socket or listener, reached over ssh, wsl, http(s) or rex's own
+// endpoints; rex://, rex+unix:// and rex+tcp:// are the forms for a host
+// whose kerod listens where rex server install put it.
+//
+// Ways to reach a host:
 //
 //   - ssh://[user@]host[:port], or just [user@]host: OpenSSH runs `kero
-//     __bridge` on the host, with the user's ~/.ssh/config, keys and agent,
-//     and nothing to set up there but Kero itself.
+//     __bridge` on the host, with the user's ~/.ssh/config, keys and
+//     agent, and nothing to set up there but Kero itself.
+//   - rex://[user@]host[:port][/path/to/kerod.sock]: the thin kerod's
+//     socket on a host that runs rex server, forwarded over SSH; no
+//     `kero __bridge` needed, as the socket is the service's.
 //   - wsl://[distro]: Kero in a WSL distribution of this Windows machine,
 //     through wsl.exe, as SSH would.
 //   - http://host:port and https://host[:port]: one of kerod's network
-//     listeners, which Tailscale tells the caller of (see package daemon).
+//     listeners, which Tailscale tells the caller of (see package
+//     daemon).
+//   - rex+unix:///path/to/kerod.sock and rex+tcp://host:port: the thin
+//     kerod's socket or listener directly, for a host on this machine or
+//     one already forwarded.
 package remote
 
 import (
@@ -30,10 +45,13 @@ const DefaultPort = "7373"
 
 // Addr is how to reach a host.
 type Addr struct {
-	Scheme string // "ssh", "wsl", "http" or "https"
-	User   string // ssh's
+	Scheme string // "ssh", "wsl", "http", "https", "rex", "rex+unix" or "rex+tcp"
+	User   string // ssh's, and rex's over ssh
 	Host   string // the host, or for wsl the distribution, "" its default
 	Port   string
+	// Path is the thin kerod's socket on the host for rex over ssh, and
+	// the socket's path for rex+unix.
+	Path string
 	// Kero is the kero executable on the host, for ssh and wsl, when it is
 	// not where the bridge looks (BridgeLocations).
 	Kero string
@@ -58,7 +76,7 @@ func ParseAddr(s string) (Addr, error) {
 	if err != nil {
 		return Addr{}, fmt.Errorf("%q is not an address: %v", raw, err)
 	}
-	a := Addr{Scheme: strings.ToLower(u.Scheme), Host: u.Hostname(), Port: u.Port()}
+	a := Addr{Scheme: strings.ToLower(u.Scheme), Host: u.Hostname(), Port: u.Port(), Path: u.Path}
 	if u.User != nil {
 		a.User = u.User.Username()
 		if _, has := u.User.Password(); has {
@@ -71,8 +89,15 @@ func ParseAddr(s string) (Addr, error) {
 		if a.Host == "" {
 			return Addr{}, fmt.Errorf("%q names no host", raw)
 		}
+		if a.Path != "" && a.Path != "/" {
+			// ssh://host/path is rex's own form: the thin kerod's socket
+			// there, on a host that runs rex server.
+			a.Scheme = "rex"
+		} else {
+			a.Path = ""
+		}
 	case "wsl":
-		a.Port, a.User = "", ""
+		a.Port, a.User, a.Path = "", "", ""
 	case "http", "https":
 		if a.Host == "" {
 			return Addr{}, fmt.Errorf("%q names no host", raw)
@@ -80,10 +105,30 @@ func ParseAddr(s string) (Addr, error) {
 		if a.Kero != "" {
 			return Addr{}, fmt.Errorf("%q: kero= is for ssh:// and wsl:// addresses", raw)
 		}
+	case "rex":
+		if a.Host == "" {
+			return Addr{}, fmt.Errorf("%q names no host", raw)
+		}
+		if a.Path != "" && a.Path != "/" && !strings.HasPrefix(a.Path, "/") {
+			return Addr{}, fmt.Errorf("%q: a socket path starts with /", raw)
+		}
+	case "rex+unix":
+		if a.Host != "" || a.Port != "" || a.Path == "" || a.Path == "/" {
+			return Addr{}, fmt.Errorf("%q: rex+unix:// is the path of a rex server's socket, as rex+unix:///run/user/1000/rex/server.sock", raw)
+		}
+		a.Host, a.Port = "", ""
+	case "rex+tcp":
+		if a.Host == "" {
+			return Addr{}, fmt.Errorf("%q names no host", raw)
+		}
+		if a.Path != "" && a.Path != "/" {
+			return Addr{}, fmt.Errorf("%q: a rex+tcp address has no path", raw)
+		}
+		a.Path = ""
 	default:
-		return Addr{}, fmt.Errorf("%q: Kero reaches hosts over ssh://, wsl://, http:// or https://", raw)
+		return Addr{}, fmt.Errorf("%q: Kero reaches hosts over ssh://, wsl://, http://, https:// or rex://", raw)
 	}
-	if u.Path != "" && u.Path != "/" {
+	if u.Path != "" && a.Scheme != "rex" && a.Scheme != "rex+unix" && u.Path != "/" {
 		return Addr{}, fmt.Errorf("%q: an address has no path", raw)
 	}
 	// Names of hosts and users as DNS and accounts have them, which no
@@ -113,7 +158,16 @@ func ParseAddr(s string) (Addr, error) {
 // without its scheme.
 func (a Addr) String() string {
 	var b strings.Builder
-	if a.Scheme != "ssh" {
+	switch a.Scheme {
+	case "ssh":
+		// bare, as an SSH destination
+	case "wsl":
+		b.WriteString("wsl://")
+	case "rex":
+		b.WriteString("rex://")
+	case "rex+unix":
+		b.WriteString("rex+unix://")
+	default:
 		b.WriteString(a.Scheme + "://")
 	}
 	if a.User != "" {
@@ -127,6 +181,9 @@ func (a Addr) String() string {
 	if a.Port != "" {
 		b.WriteString(":" + a.Port)
 	}
+	if a.Path != "" && a.Path != "/" {
+		b.WriteString(a.Path)
+	}
 	if a.Kero != "" {
 		b.WriteString("?kero=" + url.QueryEscape(a.Kero))
 	}
@@ -136,6 +193,11 @@ func (a Addr) String() string {
 // Bridged tells an address whose host runs `kero __bridge` for the
 // client: ssh and wsl.
 func (a Addr) Bridged() bool { return a.Scheme == "ssh" || a.Scheme == "wsl" }
+
+// Rex tells an address for a host that runs rex server: rex, rex+unix
+// and rex+tcp name the thin kerod's socket or listener there, which rex
+// server install sets up beside rex. ssh and wsl try the bridge first.
+func (a Addr) Rex() bool { return a.Scheme == "rex" || a.Scheme == "rex+unix" || a.Scheme == "rex+tcp" }
 
 // hostPort is where an http(s) address connects.
 func (a Addr) hostPort() string {
