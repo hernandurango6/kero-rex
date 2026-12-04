@@ -2,6 +2,12 @@
 // connects to kerod's network listeners, and where it can listen: its
 // local API, over tailscaled's socket, else the tailscale command, which
 // knows how to reach the app's on macOS and Windows.
+//
+// With rex server as the sessions' engine, rex's own listeners
+// (--tailscale, --extra-listen tailnet://) are the way remote hosts reach
+// it; this package remains for kerod's own listeners, which the thin
+// kerod keeps for hosts that do not run rex, and for telling who a
+// caller is.
 package tailscale
 
 import (

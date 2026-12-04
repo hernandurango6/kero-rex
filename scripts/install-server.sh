@@ -109,6 +109,7 @@ uninstall() {
 	done
 	rm -rf "$lib"
 	echo "Removed Kero from $lib. Your settings and data stay in ~/.config/kero."
+	echo "rex server stays installed: it is yours, not Kero's. Remove it with rex server uninstall."
 }
 
 main() {
@@ -228,6 +229,45 @@ main() {
 	*":$bin:"*) ;;
 	*) echo "Add $bin to your PATH to run kero, in your shell's profile: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
 	esac
+
+	# Rex server: the sessions' engine, which kerod delegates to. Installed
+	# for the user, without root: the rex package's install script with
+	# --user puts the rex binary in ~/.local/bin; rex server install then
+	# sets it up as a service of the user's.
+	install_rex() {
+		command -v rex >/dev/null 2>&1 && return 0
+		echo "Installing rex server"
+		rex_installer="https://pkgs.superlogical.com/rex/install.sh"
+		# --user installs only the rex binary into ~/.local/bin, with no
+		# sudo and no repository: what a server account needs.
+		if command -v curl >/dev/null 2>&1; then
+			curl -fsSL "$rex_installer" | sh -s -- --user || return 1
+		elif command -v wget >/dev/null 2>&1; then
+			wget -qO- "$rex_installer" | sh -s -- --user || return 1
+		else
+			echo "installing rex needs curl or wget" >&2
+			return 1
+		fi
+		# ~/.local/bin may not be on PATH yet: make sure it is for the
+		# rest of this script.
+		PATH="$HOME/.local/bin:$PATH"
+		export PATH
+		command -v rex >/dev/null 2>&1
+	}
+
+	if [ "$service" = 1 ]; then
+		if install_rex; then
+			# rex server install sets up rex as a service of the user's:
+			# a systemd user unit with socket activation on Linux, a
+			# logon task on Windows, nothing elsewhere.
+			rex server install 2>/dev/null || echo "rex server install did not run: rex starts as kerod connects."
+		else
+			echo "rex is not installed: kerod cannot run its sessions. Install rex from https://www.superlogical.com/rex/docs/linux/installation"
+		fi
+	else
+		# --no-service: no rex service either; kerod starts as Kero connects.
+		install_rex || echo "rex is not installed: kerod cannot run its sessions."
+	fi
 
 	# The service: systemd's user unit, or launchd's agent, which runs in
 	# the session of the user logged in at the Mac.

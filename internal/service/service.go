@@ -34,6 +34,9 @@ type Status struct {
 	// Linger: systemd keeps the user's services running while they are
 	// logged out.
 	Linger bool
+	// Rex is rex server's own status, which kerod's sessions delegate
+	// to: "" when rex is not installed or not asked.
+	Rex string
 }
 
 // Installed reports whether kerod runs as a service.
