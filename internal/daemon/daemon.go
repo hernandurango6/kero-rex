@@ -74,10 +74,16 @@ type Daemon struct {
 	viewed atomic.Pointer[string]
 	// theme is the colors of the client that last told them, which the
 	// panes answer programs' questions about the colors with.
-	theme    atomic.Pointer[terminal.Theme]
-	git      *gitFollow
-	convs    convStore
-	net      *listeners
+	theme atomic.Pointer[terminal.Theme]
+	git   *gitFollow
+	convs convStore
+	net   *listeners
+	// rex multiplexes sessions and panes over a rex server when set;
+	// nil runs kerod's own terminals, the path before rex.
+	rex *rexBackend
+	// rexMeta is the saved session metadata restore() stashed for the
+	// rex backend, by session id, when multiplexing through rex.
+	rexMeta  map[string]savedSession
 	changeCh chan struct{}
 	saveCh   chan struct{}
 	quit     chan struct{}
@@ -212,6 +218,7 @@ func Run(opts Options) error {
 	d.net = d.listen()
 	d.loadConversations()
 	d.restore()
+	d.connectRex()
 
 	signal.Ignore(syscall.SIGPIPE)
 	// SIGHUP is caught, on a channel nothing reads, not ignored: kerod

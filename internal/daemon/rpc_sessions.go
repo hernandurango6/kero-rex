@@ -143,7 +143,20 @@ func rpcFocus(d *Daemon, _ *controlConn, raw json.RawMessage) (any, error) {
 	}
 	d.mu.Lock()
 	s := d.findSessionLocked(p.Session)
+	rexBacked := s != nil && s.rex != ""
 	ok := s != nil && slices.ContainsFunc(s.panes, func(o *pane) bool { return o.info.ID == p.Pane })
+	var sid string
+	if s != nil {
+		sid = s.id
+	}
+	d.mu.Unlock()
+	if rexBacked {
+		if !ok {
+			return nil, fmt.Errorf("no pane %q in session %q", p.Pane, p.Session)
+		}
+		return true, d.rex.focus(sid, p.Pane)
+	}
+	d.mu.Lock()
 	if ok {
 		s.focus = p.Pane
 		if s.zoomed != "" {
@@ -165,7 +178,28 @@ func rpcZoom(d *Daemon, _ *controlConn, raw json.RawMessage) (any, error) {
 	}
 	d.mu.Lock()
 	s := d.findSessionLocked(p.Session)
+	rexBacked := s != nil && s.rex != ""
 	ok := s != nil && (p.Pane == "" || slices.ContainsFunc(s.panes, func(o *pane) bool { return o.info.ID == p.Pane }))
+	var sid, curZoom string
+	if s != nil {
+		sid, curZoom = s.id, s.zoomed
+	}
+	d.mu.Unlock()
+	if rexBacked {
+		if s == nil {
+			return nil, fmt.Errorf("no session %q", p.Session)
+		}
+		if !ok {
+			return nil, fmt.Errorf("no pane %q in session %q", p.Pane, p.Session)
+		}
+		// rex zoom toggles; compute the target state kero means.
+		on := !(p.Pane == "" || curZoom == p.Pane)
+		if p.Pane == "" {
+			on = curZoom == ""
+		}
+		return true, d.rex.zoom(sid, p.Pane, on)
+	}
+	d.mu.Lock()
 	if ok {
 		if p.Pane == "" || s.zoomed == p.Pane {
 			s.zoomed = ""
@@ -233,6 +267,13 @@ func rpcRead(d *Daemon, _ *controlConn, raw json.RawMessage) (any, error) {
 	pn, err := findPane(d, p.ID)
 	if err != nil {
 		return nil, err
+	}
+	if pn.rex != nil {
+		text, err := d.rex.readText(pn.info.ID, p.Scrollback, p.Lines)
+		if err != nil {
+			return nil, err
+		}
+		return proto.ReadResult{Text: text}, nil
 	}
 	return proto.ReadResult{Text: pn.readText(p.Scrollback, p.Lines)}, nil
 }

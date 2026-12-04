@@ -211,6 +211,17 @@ func (d *Daemon) restore() {
 		return
 	}
 	d.projects = st.Projects
+	if d.rex != nil {
+		// rex restores its own sessions and blocks; kerod only keeps the
+		// metadata it alone knows — the project's grouping, the names,
+		// the worktrees, and each pane's agent session and turn. The rex
+		// backend applies it as it adopts each session.
+		d.rexMeta = map[string]savedSession{}
+		for _, ss := range st.Sessions {
+			d.rexMeta[ss.ID] = ss
+		}
+		return
+	}
 	when := time.UnixMilli(st.Saved).Format("Mon Jan 2 15:04")
 	for _, ss := range st.Sessions {
 		s := &session{id: ss.ID, project: ss.Project, name: ss.Name, agentNamed: ss.AgentNamed, created: ss.Created, restored: true, focus: ss.Focus, worktree: ss.Worktree}

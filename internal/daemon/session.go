@@ -38,6 +38,11 @@ type pane struct {
 	// (OnTitle, OnNotify) run within Feed, with mu held.
 	mu   sync.Mutex
 	info proto.Pane
+	// rex is the pane's rex-server block when the daemon multiplexes
+	// through rex, nil for a pane whose terminal kerod itself runs.
+	// A rex pane has no term, proc, or clients: rex owns the terminal,
+	// and its events keep info current.
+	rex *rexBlock
 	// restartMu keeps a failed restart from restoring state over another
 	// restart's new shell. It does not hold up a pane's close.
 	restartMu sync.Mutex
@@ -514,6 +519,27 @@ var errNoShell = errors.New("the pane's shell has ended")
 
 // input writes what the user typed to the program.
 func (s *pane) input(p []byte) error {
+	// A rex pane's input goes to its block; the interactive data plane is
+	// the attach path's, but a control-plane send (kero send, a paste)
+	// writes the text through the block's write method.
+	if s.rex != nil {
+		s.mu.Lock()
+		changed := false
+		if s.info.Status == proto.Waiting || s.info.Status == proto.Failed {
+			s.info.Status = proto.Idle
+			s.info.Message = ""
+			changed = true
+		}
+		if s.info.Unread {
+			s.info.Unread = false
+			changed = true
+		}
+		s.mu.Unlock()
+		if changed {
+			s.d.changed()
+		}
+		return s.d.rex.sendInput(s.rex.id, string(p))
+	}
 	s.mu.Lock()
 	proc := s.proc
 	changed := false
