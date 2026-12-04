@@ -249,7 +249,9 @@ func rpcSend(d *Daemon, _ *controlConn, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if pn.term == nil {
+	// A pane takes input through its terminal, of this machine's or of
+	// rex's; only a browser's, which has neither, takes none.
+	if pn.term == nil && pn.rex == nil {
 		return nil, fmt.Errorf("pane %s is a browser, which takes no input", pn.info.ID)
 	}
 	// A write that failed is said: the send did not reach the pane.
