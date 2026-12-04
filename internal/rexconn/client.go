@@ -110,6 +110,8 @@ func IsNotFound(err error) bool {
 // Event is one server event delivered on the control connection.
 type Event struct {
 	// Seq is the per-connection event sequence number (starts at 1).
+	// After a reconnect it restarts at 1, so consumers must not assume
+	// it is monotonic across the lifetime of the Client.
 	Seq uint64
 	// Type is the event name, e.g. "session_created", "session_event",
 	// "block_event", "client_joined", "keymap_changed".
