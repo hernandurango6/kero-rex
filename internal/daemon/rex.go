@@ -46,22 +46,26 @@ const (
 	rexMethodSessionSetLabel   = "session.set_label"
 	rexMethodSessionMove       = "session.move"
 	rexMethodSessionNewSplit   = "session.new_split"
+	rexMethodSessionNewWindow  = "session.new_window"
+	rexMethodSessionAttachAll  = "session.attach_all"
 	rexMethodSessionZoomBlock  = "session.zoom_block"
 	rexMethodSessionFocusBlock = "session.focus_block"
 	rexMethodSessionMoveBlock  = "session.move_block"
 	rexMethodBlockClose        = "block.close"
 	rexMethodBlockMethod       = "block.method"
 	rexMethodBlockEvent        = "block.event"
-	rexMethodSessionAttachAll  = "session.attach_all"
 
 	rexTerminalCreator = "com.superlogical.terminal"
 	rexTerminalFlavor  = "com.superlogical.terminal.shell"
 )
 
 // rexBlock is a kero pane's handle on its rex terminal block: the block
-// id and the engine that calls its methods.
+// id and the engine that calls its methods. enriched marks that the
+// one-time read of the block's pwd/size/title/process has run, so a pane
+// reconcile doesn't ask again; it is guarded by the pane's mu.
 type rexBlock struct {
-	id string // block:<uuid>
+	id       string // block:<uuid>
+	enriched bool
 }
 
 // rexBackend multiplexes kero sessions and panes over a rex server. The
@@ -134,24 +138,46 @@ type rexSessionListResult struct {
 	Sessions []rexSessionSummary `json:"sessions"`
 }
 
-// newRexBackend wraps a connected rexAPI, subscribes to the server's
-// events, and adopts the sessions already on it, so a restarted kerod
-// sees what rex restored.
+// newRexBackend wraps a connected rexAPI and puts the connection in
+// attach_all scope: that is what lets one control stream call session and
+// block methods on every session kerod multiplexes, and it is what streams
+// every session's and block's events. It does not adopt the server's
+// sessions yet — adoption reads the metadata kerod's restore() stashed, so
+// it runs after restore; see adoptAll. The only things attach_all does not
+// reach are data.connect and block ownership, which are the data plane's.
 func newRexBackend(d *Daemon, api rexAPI) (*rexBackend, error) {
 	b := &rexBackend{d: d, api: api, ctx: context.Background(), views: map[string]*rexView{}}
-	// scope "all": kero's model needs block_event (terminal title, pwd,
-	// process, status) as much as the session lifecycle events.
 	if err := b.attachAll(); err != nil {
-		return nil, fmt.Errorf("rex session.attach_all: %w", err)
+		return nil, err
 	}
+	return b, nil
+}
+
+// attachAll subscribes this connection to every session's events, with
+// block events included: the scope "all" is the only one that carries
+// block_event, which the pane's status, title and directory come from.
+// rexconn reattaches on every reconnect through Options.OnConnect, since
+// a new connection is subscribed to nothing until it asks again. It is
+// idempotent, so newRexBackend calls it for the first connect and
+// OnConnect again on each reconnect; the only things attach_all does not
+// reach are data.connect and block ownership, the data plane's.
+func (b *rexBackend) attachAll() error {
+	return b.api.Call(b.ctx, rexMethodSessionAttachAll, map[string]any{"event_scope": "all"}, nil)
+}
+
+// adoptAll lists the sessions on the server and adopts each, so a kerod
+// that just started sees what rex restored. It runs once, after restore()
+// has stashed each session's saved metadata into d.rexMeta for adopt to
+// apply.
+func (b *rexBackend) adoptAll() {
 	var list rexSessionListResult
 	if err := b.api.Call(b.ctx, rexMethodSessionList, nil, &list); err != nil {
-		return nil, fmt.Errorf("rex session.list: %w", err)
+		b.d.log.Printf("rex session.list: %v", err)
+		return
 	}
 	for _, s := range list.Sessions {
 		b.adopt(s.SessionID)
 	}
-	return b, nil
 }
 
 // adopt registers a rex session the backend didn't create and fetches
@@ -262,7 +288,6 @@ func (b *rexBackend) applyView(id string, v *rexView) {
 		}
 	}
 	s.panes = kept
-	info := b.d.sessionInfo(s)
 	b.d.mu.Unlock()
 	// Close the panes rex dropped, outside the lock: it wakes those
 	// waiting on them and frees what a client held.
@@ -270,7 +295,6 @@ func (b *rexBackend) applyView(id string, v *rexView) {
 		p.close()
 	}
 	b.d.changed()
-	_ = info
 }
 
 // newPaneLocked makes a pane for a rex block. d.mu is held.
@@ -301,7 +325,90 @@ func (b *rexBackend) newPaneLocked(s *session, blockID, windowID string) *pane {
 			}
 		}
 	}
+	// session.view carries structure, not content: the pane's directory,
+	// size, title and foreground program come from the block's own
+	// methods and its terminal.* events. Read them once, off the lock.
+	go b.enrichPane(pn)
 	return pn
+}
+
+// enrichPane reads a new pane's block once — its reported directory, size,
+// title and foreground process — into info, the fields session.view
+// doesn't carry. terminal.* events keep them current after this; the read
+// just covers the window before the first event lands. It is best-effort
+// and runs once per pane.
+func (b *rexBackend) enrichPane(pn *pane) {
+	pn.mu.Lock()
+	if pn.closed || pn.rex == nil || pn.rex.enriched {
+		pn.mu.Unlock()
+		return
+	}
+	pn.rex.enriched = true
+	pn.mu.Unlock()
+
+	// Each is independent; a block that doesn't answer one still answers
+	// the rest. blockCall already names the session from the pane.
+	var wg sync.WaitGroup
+	fetch := func(method string, apply func(json.RawMessage)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			out, err := b.blockCall(pn.sid, pn.rex.id, method, nil)
+			if err != nil {
+				return
+			}
+			pn.mu.Lock()
+			if !pn.closed {
+				apply(out)
+			}
+			pn.mu.Unlock()
+			b.d.changed()
+		}()
+	}
+	// A field an event already filled is newer than this one-time read, so
+	// each applies only while its field is still empty; size is the
+	// exception, no event reports it.
+	fetch("pwd", func(out json.RawMessage) {
+		var r struct {
+			Pwd string `json:"pwd"`
+		}
+		if json.Unmarshal(out, &r) == nil && pn.info.Dir == "" {
+			pn.info.Dir = rexPwdToPath(r.Pwd)
+		}
+	})
+	fetch("size", func(out json.RawMessage) {
+		var r struct {
+			Columns int `json:"columns"`
+			Rows    int `json:"rows"`
+		}
+		if json.Unmarshal(out, &r) == nil && r.Columns > 0 && r.Rows > 0 {
+			pn.info.Cols, pn.info.Rows = r.Columns, r.Rows
+		}
+	})
+	fetch("title", func(out json.RawMessage) {
+		var r struct {
+			Title string `json:"title"`
+		}
+		if json.Unmarshal(out, &r) == nil && pn.info.Title == "" {
+			pn.info.Title = r.Title
+		}
+	})
+	fetch("process", func(out json.RawMessage) {
+		var r struct {
+			Foreground json.RawMessage `json:"foreground"`
+		}
+		if json.Unmarshal(out, &r) != nil {
+			return
+		}
+		proc, agent, pdir := rexForeground(r.Foreground)
+		if pn.info.Process == "" {
+			pn.info.Process, pn.info.Agent = proc, agent
+		}
+		if pdir != "" && pn.info.ProcessDir == "" {
+			pn.info.ProcessDir = pdir
+		}
+	})
+	wg.Wait()
 }
 
 // --- lifecycle: the daemon's create/split/close route here ---
@@ -335,27 +442,28 @@ func (b *rexBackend) create(p proto.CreateParams) (proto.Session, error) {
 		dir = wt.Path
 	}
 
-	layout := map[string]any{
-		"block": map[string]any{
-			"flavor":  rexTerminalFlavor,
-			"options": rexTerminalOptions(b.d, p, dir),
-		},
-	}
-	args := map[string]any{"initial_windows": []any{map[string]any{"layout": layout}}}
+	// Two phases: session.create names the session and gives its id —
+	// which the pane's KERO_SESSION needs — then session.new_window adds
+	// the first block, its command exporting KERO_SESSION=<id> and
+	// KERO_PANE=$REX_BLOCK.
+	cargs := map[string]any{}
 	if name := strings.TrimSpace(p.Name); name != "" {
-		args["label"] = name
+		cargs["label"] = name
 	}
-	var out struct {
-		SessionID      string `json:"session_id"`
-		InitialWindows []struct {
-			BlockIDs []string `json:"block_ids"`
-		} `json:"initial_windows"`
+	var created struct {
+		SessionID string `json:"session_id"`
 	}
-	if err := b.api.Call(b.ctx, rexMethodSessionCreate, args, &out); err != nil {
+	if err := b.api.Call(b.ctx, rexMethodSessionCreate, cargs, &created); err != nil {
 		b.d.removeWorktree(wt)
 		return proto.Session{}, fmt.Errorf("rex session.create: %w", err)
 	}
-	id := out.SessionID
+	id := created.SessionID
+	paneID, err := b.addFirstPane(id, p, dir)
+	if err != nil {
+		b.api.Call(b.ctx, rexMethodSessionDestroy, map[string]any{"session_id": id}, nil)
+		b.d.removeWorktree(wt)
+		return proto.Session{}, err
+	}
 	// Insert the session in the daemon's order, after p.After if given.
 	b.d.mu.Lock()
 	s := &session{
@@ -370,10 +478,6 @@ func (b *rexBackend) create(p proto.CreateParams) (proto.Session, error) {
 	}
 	b.d.sessions = insertSession(b.d.sessions, i, s)
 	// Make the pane for the first block.
-	var paneID string
-	if len(out.InitialWindows) > 0 && len(out.InitialWindows[0].BlockIDs) > 0 {
-		paneID = out.InitialWindows[0].BlockIDs[0]
-	}
 	if paneID != "" {
 		pn := b.newPaneLocked(s, paneID, "")
 		s.panes = []*pane{pn}
@@ -414,7 +518,7 @@ func (b *rexBackend) split(p proto.CreateParams) (proto.Session, error) {
 	layout := map[string]any{
 		"block": map[string]any{
 			"flavor":  rexTerminalFlavor,
-			"options": rexTerminalOptions(b.d, p, dir),
+			"options": rexTerminalOptions(b.d, p, dir, sessionID),
 		},
 	}
 	args := map[string]any{
@@ -437,6 +541,29 @@ func (b *rexBackend) split(p proto.CreateParams) (proto.Session, error) {
 		info.CreatedPane = out.BlockIDs[0]
 	}
 	return info, nil
+}
+
+// addFirstPane adds the session's first window and block and returns the
+// new block's id. It is the second phase of create: the session id is
+// already known, so the block's command can export KERO_SESSION=<id>.
+func (b *rexBackend) addFirstPane(sessionID string, p proto.CreateParams, dir string) (string, error) {
+	layout := map[string]any{
+		"block": map[string]any{
+			"flavor":  rexTerminalFlavor,
+			"options": rexTerminalOptions(b.d, p, dir, sessionID),
+		},
+	}
+	args := map[string]any{"session_id": sessionID, "layout": layout, "focus": true}
+	var out struct {
+		BlockIDs []string `json:"block_ids"`
+	}
+	if err := b.api.Call(b.ctx, rexMethodSessionNewWindow, args, &out); err != nil {
+		return "", fmt.Errorf("rex session.new_window: %w", err)
+	}
+	if len(out.BlockIDs) == 0 {
+		return "", errors.New("rex session.new_window: no block created")
+	}
+	return out.BlockIDs[0], nil
 }
 
 // resolveAnchor finds the block and session a split anchors to: a pane
@@ -629,7 +756,10 @@ func (b *rexBackend) blockCall(sessionID, blockID, method string, args any) (jso
 	call := map[string]any{
 		"session_id": sessionID,
 		"block_id":   blockID,
-		"method":     method,
+		// block.method takes the method's short name — "write", "format",
+		// "size" — not the creator-qualified one; the qualified form is
+		// method_not_found on the live server.
+		"method": method,
 	}
 	if args != nil {
 		call["args"] = args
@@ -639,15 +769,6 @@ func (b *rexBackend) blockCall(sessionID, blockID, method string, args any) (jso
 		return nil, err
 	}
 	return out, nil
-}
-
-// attachAll subscribes this connection to every session's events, with
-// block events included: the scope "all" is the only one that carries
-// block_event, which the pane's status, title and directory come from.
-// rexconn reattaches on every reconnect through Options.OnConnect, since
-// a new connection is subscribed to nothing until it asks again.
-func (b *rexBackend) attachAll() error {
-	return b.api.Call(b.ctx, rexMethodSessionAttachAll, map[string]any{"event_scope": "all"}, nil)
 }
 
 // --- terminal events: keep pane.info current ---
@@ -724,22 +845,12 @@ func (b *rexBackend) handleTerminalEvent(sessionID, blockID, name string, payloa
 		}
 	case "process_changed":
 		var ev struct {
-			Foreground *struct {
-				Name string `json:"name"`
-				Cwd  string `json:"cwd"`
-				Pid  int    `json:"pid"`
-			} `json:"foreground"`
+			Foreground json.RawMessage `json:"foreground"`
 		}
 		if json.Unmarshal(payload, &ev) == nil {
-			proc := ""
-			pdir := ""
-			if ev.Foreground != nil {
-				proc = ev.Foreground.Name
-				pdir = ev.Foreground.Cwd
-			}
-			if pn.info.Process != proc {
-				pn.info.Process = proc
-				pn.info.Agent = detectAgent(proc, nil)
+			proc, agent, pdir := rexForeground(ev.Foreground)
+			if pn.info.Process != proc || pn.info.Agent != agent {
+				pn.info.Process, pn.info.Agent = proc, agent
 				changed = true
 			}
 			if pdir != "" && pn.info.ProcessDir != pdir {
@@ -781,9 +892,16 @@ func (b *rexBackend) handleTerminalEvent(sessionID, blockID, name string, payloa
 // applyProgramStatus folds a program-status event into the pane's
 // records and status, with the same precedence as osc.go's fromRecords.
 // pn.mu is held by the caller.
+//
+// rex reports these one record at a time, not the terminal's whole list:
+// program_status_changed carries {id, record, reason} — record is a
+// single status object upserted under id — and program_status_removed
+// carries {ids, reason}. The record's fields are the program_status
+// method's: state, kind, progress, app, title, msg.
 func (b *rexBackend) applyProgramStatus(pn *pane, name string, payload json.RawMessage) {
 	var ev struct {
-		Records []struct {
+		ID     string `json:"id"`
+		Record *struct {
 			ID       string `json:"id"`
 			State    string `json:"state"`
 			Kind     string `json:"kind"`
@@ -791,44 +909,57 @@ func (b *rexBackend) applyProgramStatus(pn *pane, name string, payload json.RawM
 			App      string `json:"app"`
 			Title    string `json:"title"`
 			Msg      string `json:"msg"`
-		} `json:"records"`
+		} `json:"record"`
 		IDs    []string `json:"ids"`
 		Reason string   `json:"reason"`
 	}
 	if json.Unmarshal(payload, &ev) != nil {
 		return
 	}
-	if name == "program_status_removed" || ev.IDs != nil {
+	if name == "program_status_removed" {
 		for _, id := range ev.IDs {
 			delete(pn.records, id)
 		}
-	} else {
-		// records is the terminal's whole new list: replace ours.
-		clear(pn.records)
-		for _, r := range ev.Records {
-			rec := proto.Record{
-				ID: r.ID, State: r.State, Kind: r.Kind, App: r.App,
-				Title: r.Title, Msg: r.Msg, Updated: time.Now().UnixMilli(),
-			}
-			if r.Progress != nil {
-				rec.Progress = *r.Progress
-			} else {
-				rec.Progress = -1
-			}
-			pn.records[r.ID] = rec
+	} else if ev.Record != nil {
+		// The record's own id, or the event's for the root record that
+		// carries none.
+		id := ev.Record.ID
+		if id == "" {
+			id = ev.ID
 		}
+		r := ev.Record
+		rec := proto.Record{
+			ID: id, State: r.State, Kind: r.Kind, App: r.App,
+			Title: r.Title, Msg: r.Msg, Updated: time.Now().UnixMilli(),
+		}
+		if r.Progress != nil {
+			rec.Progress = *r.Progress
+		} else {
+			rec.Progress = -1
+		}
+		if id == "" {
+			// The root record has no id; it is the terminal's own status
+			// and is kept under a reserved key so fromRexRecords sees it.
+			id = ""
+		}
+		pn.records[id] = rec
+	} else if ev.ID != "" && (ev.Reason == "clear" || ev.Reason == "rejected") {
+		delete(pn.records, ev.ID)
 	}
 	pn.fromRexRecords()
 }
 
 // --- helpers ---
 
-// rexTerminalOptions builds the flavor options for a kero pane. Because
-// this rex version's terminal flavor takes no per-block env map, the
-// kero environment (KERO_SESSION, KERO_PANE, KERO_SOCKET, TERM_* and the
-// pane's own env) is injected by wrapping the shell in a command that
-// exports it first.
-func rexTerminalOptions(d *Daemon, p proto.CreateParams, dir string) map[string]any {
+// rexTerminalOptions builds the flavor options for a kero pane. rex's
+// terminal flavor takes no per-block env map, so the kero environment
+// (KERO_SESSION, KERO_PANE, KERO_SOCKET, TERM_*, the settings env and the
+// pane's own) is injected by a command wrapper that exports it before
+// exec'ing the shell — or running the pane's command first, as kero's
+// shellArgs does. sessionID is the rex session the block will live in,
+// already known: KERO_PANE is the block's own $REX_BLOCK, read at run
+// time.
+func rexTerminalOptions(d *Daemon, p proto.CreateParams, dir, sessionID string) map[string]any {
 	opts := map[string]any{}
 	if dir != "" {
 		opts["cwd"] = dir
@@ -841,51 +972,38 @@ func rexTerminalOptions(d *Daemon, p proto.CreateParams, dir string) map[string]
 		rows = 36
 	}
 	opts["size"] = map[string]any{"columns": cols, "rows": rows}
-	// The command the pane runs: kero's own command, or a shell. rex's
-	// command runs through the login shell's environment; we pass the
-	// user's shell wrapped to set the kero env, unless a command is given.
-	if len(p.Command) > 0 {
-		opts["command"] = p.Command
-	} else {
-		opts["command"] = rexShellCommand(d, "", "", p.Env)
-	}
+	opts["command"] = rexShellCommand(d, sessionID, p.Command, p.Env)
 	return opts
 }
 
-// rexShellCommand builds the argv that starts the user's shell with the
-// kero environment exported. It mirrors shellArgs' "run command then
-// re-exec the login shell" shape, but the "command" is just the env
-// setup: export the vars, then exec the shell.
-func rexShellCommand(d *Daemon, sid, paneID string, extra []string) []string {
+// rexShellCommand builds the argv that starts the pane's program with the
+// kero environment exported. It is [shell, "-c", script]: the script
+// exports every variable d.environment computes — KERO_PANE as the
+// block's own $REX_BLOCK, which rex sets — then runs the pane's command
+// when it has one, and execs the user's shell so the session goes on, as
+// kero's own wrapper does.
+func rexShellCommand(d *Daemon, sid string, command, extra []string) []string {
 	shell := userShell()
 	name := shellName(shell)
-	// Build the export script for the kero-specific vars. The full
-	// environment() list is large; the vars programs key on are the
-	// KERO_* ones plus TERM_PROGRAM/LC_TERMINAL and the PATH addition.
-	vars := []string{
-		"KERO_SESSION=" + sid,
-		"KERO_PANE=" + paneID,
-		"KERO_SOCKET=" + proto.SocketPath(),
-		"TERM=xterm-256color",
-		"COLORTERM=truecolor",
-		"TERM_PROGRAM=ghostty",
-		"TERM_PROGRAM_VERSION=" + ghosttyVersion,
-		"LC_TERMINAL=kero",
-	}
-	for _, kv := range extra {
-		if strings.Contains(kv, "=") {
-			vars = append(vars, kv)
-		}
-	}
-	// Export each, then exec the shell. POSIX shells share the syntax;
-	// fish differs but kero's fish path is a smaller surface.
+	// paneID "$REX_BLOCK" makes environment() emit KERO_PANE=$REX_BLOCK,
+	// which the export below expands inside the block's own shell.
+	env := d.environment(sid, "$REX_BLOCK", shell, extra)
 	var sb strings.Builder
-	for _, kv := range vars {
+	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
 		sb.WriteString("export ")
 		sb.WriteString(k)
 		sb.WriteString("=")
-		sb.WriteString(shellQuote(name, v))
+		if k == "KERO_PANE" {
+			// Expand the block's own id inside its shell, not a literal.
+			sb.WriteString("\"$REX_BLOCK\"")
+		} else {
+			sb.WriteString(shellQuote(name, v))
+		}
+		sb.WriteString("; ")
+	}
+	if len(command) > 0 {
+		sb.WriteString(shellJoin(name, command))
 		sb.WriteString("; ")
 	}
 	sb.WriteString("exec ")
@@ -911,6 +1029,34 @@ func rexNodeToLayout(n *rexLayoutNode) *proto.Layout {
 		A:     rexNodeToLayout(n.Split.Before),
 		B:     rexNodeToLayout(n.Split.After),
 	}
+}
+
+// rexForeground reads a terminal process object — the foreground field of
+// process_changed and of the process method — into the pane's process name,
+// detected agent and process directory. It is null when nothing runs, and
+// reports only the fields rex shares: name, cwd, and the script/argv0
+// detectAgent reads (rex keeps the rest of argv private).
+func rexForeground(raw json.RawMessage) (proc, agent, dir string) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", "", ""
+	}
+	var fg struct {
+		Name   string `json:"name"`
+		Cwd    string `json:"cwd"`
+		Script string `json:"script"`
+		Argv0  string `json:"argv0"`
+	}
+	if json.Unmarshal(raw, &fg) != nil {
+		return "", "", ""
+	}
+	args := []string{fg.Name}
+	if fg.Script != "" {
+		args = append(args, fg.Script)
+	}
+	if fg.Argv0 != "" {
+		args = append(args, fg.Argv0)
+	}
+	return fg.Name, detectAgent(fg.Name, args), fg.Cwd
 }
 
 // rexPwdToPath turns a terminal.pwd_changed "pwd" (a file:// URL or a
@@ -1028,23 +1174,26 @@ func cleanPaneDir(dir string) (string, error) {
 	return dir, nil
 }
 
-var _ = context.Background
-var _ = errors.New
-
 // connectRex dials the rex server and, when it answers, makes it the
 // daemon's session/pane backend: existing rex sessions are adopted with
 // their saved metadata, and the event stream keeps the model current.
 // A rex that is not there leaves kerod on its own terminals, so a kerod
 // without rex still runs.
 func (d *Daemon) connectRex() {
+	// REX_SERVER=off keeps kerod on its own terminals even when a rex
+	// server is reachable — the tests that exercise that path set it, and
+	// it is how a kerod runs standalone beside a rex it does not use.
+	if strings.EqualFold(os.Getenv(rexconn.EndpointEnvVar), "off") {
+		return
+	}
 	ep := rexconn.ResolveEndpoint()
 	client, err := rexconn.DialContext(context.Background(), ep, rexconn.Options{
 		Name:    "kerod",
 		Kind:    "cli",
 		Version: build.Version(),
-		// A reconnect is a new connection, subscribed to nothing: attach
-		// to every session's events again, once the backend exists. The
-		// first connect fires this before d.rex is set, and newRexBackend
+		// A reconnect is a new connection, subscribed to nothing: attach to
+		// every session's events again, once the backend exists. The first
+		// connect fires this before d.rex is set, and newRexBackend
 		// attaches itself for it.
 		OnConnect: func(*rexconn.Welcome) {
 			if b := d.rex; b != nil {
@@ -1066,7 +1215,9 @@ func (d *Daemon) connectRex() {
 	}
 	d.rex = b
 	d.log.Printf("rex: multiplexing over %s", ep)
-	go b.eventLoop()
+	// Adoption and the event stream wait for restore(): the sessions rex
+	// brings back are matched to the metadata kerod saved, and events that
+	// arrive meanwhile queue on the client's channel.
 }
 
 // eventLoop reads the rex event stream into the daemon's model until the

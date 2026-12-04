@@ -26,8 +26,12 @@ type mockRex struct {
 	order    []string
 	nextSess int
 	nextBlk  int
+	nextWin  int
 	events   chan rexconn.Event
 	attached bool
+	// commands records the shell argv each new block was created with, by
+	// block id, so tests can check the kero environment it exports.
+	commands map[string][]string
 }
 
 type mockSession struct {
@@ -42,11 +46,12 @@ type mockBlock struct {
 	creator   string
 	label     string
 	// terminal state the tests drive
-	title   string
-	pwd     string
-	process string
-	status  proto.Status
-	exited  bool
+	title      string
+	pwd        string
+	process    string
+	cols, rows int
+	status     proto.Status
+	exited     bool
 }
 
 func newMockRex() *mockRex {
@@ -54,6 +59,7 @@ func newMockRex() *mockRex {
 		sessions: map[string]*mockSession{},
 		blocks:   map[string]*mockBlock{},
 		events:   make(chan rexconn.Event, 64),
+		commands: map[string][]string{},
 	}
 }
 
@@ -82,6 +88,11 @@ func (m *mockRex) emitViewChanged(sessionID string) {
 func (m *mockRex) Call(_ context.Context, method string, args any, out any) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// The real client leaves out==nil results undecoded; mirror that so a
+	// method called for effect alone (attach_all) doesn't fail to unmarshal.
+	if out == nil {
+		out = new(json.RawMessage)
+	}
 	get := func(key string) string {
 		if args == nil {
 			return ""
@@ -93,18 +104,6 @@ func (m *mockRex) Call(_ context.Context, method string, args any, out any) erro
 			return v
 		}
 		return ""
-	}
-	getMap := func(key string) map[string]any {
-		if args == nil {
-			return nil
-		}
-		b, _ := json.Marshal(args)
-		var m2 map[string]any
-		json.Unmarshal(b, &m2)
-		if v, ok := m2[key].(map[string]any); ok {
-			return v
-		}
-		return nil
 	}
 	switch method {
 	case rexMethodSessionList:
@@ -123,32 +122,37 @@ func (m *mockRex) Call(_ context.Context, method string, args any, out any) erro
 	case rexMethodSessionCreate:
 		m.nextSess++
 		sid := fmt.Sprintf("session:mock-%d", m.nextSess)
-		wid := fmt.Sprintf("window:mock-%d", m.nextSess)
 		label := ""
-		if lm := getMap(""); lm != nil {
-			_ = lm
-		}
 		if args != nil {
 			b, _ := json.Marshal(args)
 			var a map[string]any
 			json.Unmarshal(b, &a)
 			label, _ = a["label"].(string)
 		}
-		// one block in one window
-		m.nextBlk++
-		bid := fmt.Sprintf("block:mock-%d", m.nextBlk)
-		m.blocks[bid] = &mockBlock{sessionID: sid, windowID: wid, creator: rexTerminalCreator, status: proto.Idle}
-		s := &mockSession{id: sid, label: label}
+		// kero creates the session empty, then adds its window: the
+		// session id is what the pane's KERO_SESSION needs.
+		s := &mockSession{id: sid, label: label, view: &rexView{Revision: 1, SessionID: sid, Label: label}}
 		m.sessions[sid] = s
 		m.order = append(m.order, sid)
-		s.view = m.buildView(sid, wid, bid)
-		outJSON := map[string]any{
-			"session_id": sid,
-			"initial_windows": []any{map[string]any{
-				"window_id": wid, "block_ids": []string{bid}, "revision": 1,
-			}},
+		return json.Unmarshal(mustJSON(map[string]any{"session_id": sid}), out)
+	case rexMethodSessionNewWindow:
+		sid := get("session_id")
+		s, ok := m.sessions[sid]
+		if !ok {
+			return fmt.Errorf("no session %s", sid)
 		}
-		return json.Unmarshal(mustJSON(outJSON), out)
+		m.nextBlk++
+		m.nextWin++
+		bid := fmt.Sprintf("block:mock-%d", m.nextBlk)
+		wid := fmt.Sprintf("window:mock-%d", m.nextWin)
+		m.blocks[bid] = &mockBlock{sessionID: sid, windowID: wid, creator: rexTerminalCreator, status: proto.Idle}
+		if cmd := blockCommand(args); cmd != nil {
+			m.commands[bid] = cmd
+		}
+		s.view = m.buildView(sid, wid, bid)
+		return json.Unmarshal(mustJSON(map[string]any{
+			"window_id": wid, "block_ids": []string{bid}, "revision": 2,
+		}), out)
 	case rexMethodSessionNewSplit:
 		sid := get("session_id")
 		s, ok := m.sessions[sid]
@@ -168,6 +172,9 @@ func (m *mockRex) Call(_ context.Context, method string, args any, out any) erro
 			}
 		}
 		m.blocks[bid] = &mockBlock{sessionID: sid, windowID: wid, creator: rexTerminalCreator, status: proto.Idle}
+		if cmd := blockCommand(args); cmd != nil {
+			m.commands[bid] = cmd
+		}
 		// rebuild view with both blocks
 		var bids []string
 		for id, b := range m.blocks {
@@ -272,15 +279,60 @@ func (m *mockRex) Call(_ context.Context, method string, args any, out any) erro
 			return json.Unmarshal(mustJSON(map[string]any{"pwd": blk.pwd}), out)
 		case strings.HasSuffix(method, ".title") || method == "title":
 			return json.Unmarshal(mustJSON(map[string]any{"title": blk.title}), out)
+		case strings.HasSuffix(method, ".size") || method == "size":
+			cols, rows := blk.cols, blk.rows
+			if cols == 0 {
+				cols = 120
+			}
+			if rows == 0 {
+				rows = 36
+			}
+			return json.Unmarshal(mustJSON(map[string]any{
+				"columns": cols, "rows": rows,
+				"cell_width_px": 8, "cell_height_px": 16, "owner": nil, "desired": []any{},
+			}), out)
 		case strings.HasSuffix(method, ".process") || method == "process":
-			return json.Unmarshal(mustJSON(map[string]any{"last_exit": nil}), out)
+			var fg any
+			if blk.process != "" {
+				fg = map[string]any{"name": blk.process, "cwd": blk.pwd, "pid": 1}
+			}
+			return json.Unmarshal(mustJSON(map[string]any{
+				"last_exit": nil, "child": nil, "foreground": fg, "ancestors": nil,
+			}), out)
 		}
 		return json.Unmarshal(mustJSON(map[string]any{}), out)
-	case "session.attach_all":
+	case rexMethodSessionAttachAll:
 		m.attached = true
-		return nil
+		res := rexSessionListResult{}
+		for _, id := range m.order {
+			res.Sessions = append(res.Sessions, rexSessionSummary{SessionID: id, Label: m.sessions[id].label})
+		}
+		return json.Unmarshal(mustJSON(map[string]any{"sessions": res.Sessions}), out)
 	}
 	return fmt.Errorf("mock rex: unhandled method %s", method)
+}
+
+// blockCommand pulls the argv a layout's block options carry, the command
+// rex would run for it. It reads args["layout"]["block"]["options"]
+// ["command"], which is how kero passes the env-exporting wrapper.
+func blockCommand(args any) []string {
+	if args == nil {
+		return nil
+	}
+	b, _ := json.Marshal(args)
+	var a struct {
+		Layout struct {
+			Block struct {
+				Options struct {
+					Command []string `json:"command"`
+				} `json:"options"`
+			} `json:"block"`
+		} `json:"layout"`
+	}
+	if json.Unmarshal(b, &a) != nil {
+		return nil
+	}
+	return a.Layout.Block.Options.Command
 }
 
 // buildView builds a single-window view with the given blocks side by side.
@@ -411,7 +463,8 @@ func TestRexTerminalEventsUpdatePane(t *testing.T) {
 	mr.emitTerminal(sid, bid, "pwd_changed", map[string]any{"pwd": "file:///home/u/proj"})
 	mr.emitTerminal(sid, bid, "process_changed", map[string]any{"foreground": map[string]any{"name": "claude", "cwd": "/home/u/proj", "pid": 1}})
 	mr.emitTerminal(sid, bid, "program_status_changed", map[string]any{
-		"records": []map[string]any{{"id": "", "state": "working", "app": "claude"}},
+		"id": "", "reason": "report",
+		"record": map[string]any{"state": "working", "app": "claude", "msg": "editing"},
 	})
 	// Let the event loop... there is none in test; call handleEvent directly.
 	for i := 0; i < 4; i++ {
@@ -453,5 +506,44 @@ func TestRexCloseSession(t *testing.T) {
 	}
 	if len(d.state().Sessions) != 0 {
 		t.Fatalf("sessions after close = %+v", d.state().Sessions)
+	}
+}
+
+// TestRexPaneEnvInjection checks that the command rex runs for a kero pane
+// exports the kero environment: KERO_SESSION is the rex session's id,
+// KERO_PANE is the block's own $REX_BLOCK (expanded inside its shell, not a
+// literal), and KERO_SOCKET points at kerod. It is the contract programs
+// and `kero` itself rely on inside the pane.
+func TestRexPaneEnvInjection(t *testing.T) {
+	d, mr := newTestDaemonWithRex(t)
+	sess, err := d.create(proto.CreateParams{Name: "work", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	bid := sess.Panes[0].ID
+	cmd, ok := mr.commands[bid]
+	if !ok || len(cmd) == 0 {
+		t.Fatalf("no command recorded for block %s", bid)
+	}
+	// The wrapper is [shell, "-c", script]; the script holds the exports.
+	if len(cmd) != 3 || cmd[1] != "-c" {
+		t.Fatalf("command argv = %v, want [shell -c script]", cmd)
+	}
+	script := cmd[2]
+	for _, want := range []string{
+		"export KERO_SESSION=" + sess.ID,
+		"KERO_PANE=",
+		"KERO_SOCKET=",
+		"TERM_PROGRAM=ghostty",
+		"LC_TERMINAL=kero",
+		"exec ",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("script missing %q:\n%s", want, script)
+		}
+	}
+	// KERO_PANE must expand the block's own id, not be a fixed literal.
+	if !strings.Contains(script, `KERO_PANE="$REX_BLOCK"`) {
+		t.Errorf("KERO_PANE is not $REX_BLOCK:\n%s", script)
 	}
 }

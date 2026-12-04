@@ -166,6 +166,9 @@ func TestDaemonRunDiagnostics(t *testing.T) {
 	t.Setenv("KERO_SOCKET", sock)
 	t.Setenv("KERO_TEST_DAEMON", "1")
 	t.Setenv("KERO_TAKEOVER", "")
+	// This test restores kerod's own panes; keep it off rex, whose live
+	// server on a dev machine would otherwise take the session over.
+	t.Setenv("REX_SERVER", "off")
 	newCommand := func() *exec.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		t.Cleanup(cancel)

@@ -187,7 +187,9 @@ type Status struct {
 
 // Status returns the worktree's status.
 func (r Repo) Status(ctx context.Context) (Status, error) {
-	out, err := run(ctx, r.Root, nil, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all")
+	// cLocale so a worktree-less dir's error is the English NoWorktree
+	// reads; the porcelain -z output itself is locale-free.
+	out, err := run(ctx, r.Root, cLocale, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all")
 	if err != nil {
 		return Status{}, err
 	}

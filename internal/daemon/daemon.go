@@ -217,8 +217,17 @@ func Run(opts Options) error {
 	// own, which no program kerod starts may get.
 	d.net = d.listen()
 	d.loadConversations()
-	d.restore()
+	// Connect before restore so restore knows sessions multiplex through
+	// rex: it then keeps only the metadata rex can't — names, projects,
+	// worktrees, agent sessions — for the backend to apply as it adopts.
+	// Adoption and the event stream start after restore, once that
+	// metadata is stashed; events queue on the client's channel meanwhile.
 	d.connectRex()
+	d.restore()
+	if d.rex != nil {
+		d.rex.adoptAll()
+		go d.rex.eventLoop()
+	}
 
 	signal.Ignore(syscall.SIGPIPE)
 	// SIGHUP is caught, on a channel nothing reads, not ignored: kerod
