@@ -130,8 +130,8 @@ type Event struct {
 
 // Welcome is the server's greeting on the control connection.
 type Welcome struct {
-	Protocol         string `json:"protocol"`
-	MaxMessageBytes  int64  `json:"max_message_bytes"`
+	Protocol          string `json:"protocol"`
+	MaxMessageBytes   int64  `json:"max_message_bytes"`
 	APIServerRevision int    `json:"api_server_revision"`
 	APIMinRevision    int    `json:"api_min_revision"`
 	APICLientRevision int    `json:"api_revision"`
@@ -197,12 +197,12 @@ type Options struct {
 type Client struct {
 	opts Options
 
-	mu       sync.Mutex
-	conn     *websocket.Conn
-	welcome  *Welcome
-	closed   bool
-	closing  chan struct{}
-	dialing  bool
+	mu      sync.Mutex
+	conn    *websocket.Conn
+	welcome *Welcome
+	closed  bool
+	closing chan struct{}
+	dialing bool
 
 	pendingMu sync.Mutex
 	pending   map[string]chan *responseMsg
@@ -227,7 +227,7 @@ type Client struct {
 type responseMsg struct {
 	payload json.RawMessage
 	err     *Error
-	seq      uint64
+	seq     uint64
 }
 
 // Endpoint describes a parsed rex server endpoint.
@@ -392,11 +392,11 @@ func DialContext(ctx context.Context, endpoint string, opts Options) (*Client, e
 		opts.MaxMessageBytes = 4 << 20
 	}
 	c := &Client{
-		opts:     opts,
-		pending:  map[string]chan *responseMsg{},
-		events:   make(chan Event, opts.EventBuffer),
-		closing:  make(chan struct{}),
-		dialer:   &endpointDialer{ep: ep},
+		opts:    opts,
+		pending: map[string]chan *responseMsg{},
+		events:  make(chan Event, opts.EventBuffer),
+		closing: make(chan struct{}),
+		dialer:  &endpointDialer{ep: ep},
 	}
 	c.reconnectToken.Store("")
 	if opts.ReconnectToken != "" {
@@ -549,9 +549,9 @@ func (c *Client) openControl(ctx context.Context) (*websocket.Conn, *Welcome, er
 			MaxMessageBytes int64 `json:"max_message_bytes"`
 		} `json:"limits"`
 		Client *struct {
-			ID            string `json:"id"`
+			ID             string `json:"id"`
 			ReconnectToken string `json:"reconnect_token"`
-			Resumed       bool   `json:"resumed"`
+			Resumed        bool   `json:"resumed"`
 		} `json:"client"`
 		APIRevision       int `json:"api_revision"`
 		APIServerRevision int `json:"api_server_revision"`
@@ -712,11 +712,11 @@ func (c *Client) handleEvent(data []byte) {
 		if json.Unmarshal(inner.Payload, &se) == nil {
 			ev.SessionID = se.SessionID
 			var be struct {
-				Type         string          `json:"type"`
-				BlockID      string          `json:"block_id"`
-				CreatorName  string          `json:"creator_name"`
-				Name         string          `json:"name"`
-				Payload      json.RawMessage `json:"payload"`
+				Type        string          `json:"type"`
+				BlockID     string          `json:"block_id"`
+				CreatorName string          `json:"creator_name"`
+				Name        string          `json:"name"`
+				Payload     json.RawMessage `json:"payload"`
 			}
 			if json.Unmarshal(se.Event, &be) == nil {
 				if be.Type == "block_event" {
@@ -1210,16 +1210,16 @@ func (c *Client) BlockMethod(ctx context.Context, sessionID, blockID, method str
 
 // DataConnect gets a one-time ticket for a block's data stream.
 type DataTicket struct {
-	Ticket         string `json:"ticket"`
-	ExpiresInMillis int   `json:"expires_in_ms"`
+	Ticket          string `json:"ticket"`
+	ExpiresInMillis int    `json:"expires_in_ms"`
 }
 
 // DataConnect calls data.connect for a block's data source.
 func (c *Client) DataConnect(ctx context.Context, sessionID, blockID, dataRefID, subprotocol string) (*DataTicket, error) {
 	args := map[string]any{
-		"session_id":   sessionID,
-		"block_id":     blockID,
-		"data_ref_id":  dataRefID,
+		"session_id":  sessionID,
+		"block_id":    blockID,
+		"data_ref_id": dataRefID,
 	}
 	if subprotocol != "" {
 		args["subprotocol"] = subprotocol
