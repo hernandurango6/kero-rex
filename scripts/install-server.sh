@@ -1,8 +1,8 @@
 #!/bin/sh
-# Installs the server build of Kero for the current user, without root, on
-# Linux or macOS: kerod and the kero command in ~/.local/lib/kero, the
-# command in ~/.local/bin, and kerod as a service of the user's (systemd's
-# or launchd's), so that Kero on another machine shows this one's sessions
+# Installs the server build of Kero for the current user on Linux or
+# macOS: kerod and the kero command in ~/.local/lib/kero, the command in
+# ~/.local/bin, and kerod as a service of the user's (systemd's or
+# launchd's), so that Kero on another machine shows this one's sessions
 # (Settings › Hosts). Windows has install-server.ps1.
 #
 #   curl -fsSL https://github.com/egoist/kero/releases/latest/download/install-server.sh | sh
@@ -12,6 +12,10 @@
 # The release workflow writes the version of its release in place of
 # @VERSION@. $KERO_RELEASES names a mirror of the releases, as kero daemon
 # update takes it.
+#
+# Run as root, the install puts everything under /root and runs the
+# sessions as root: a host you reach only as root. The service is then
+# root's own, not a system one.
 set -eu
 
 repo=egoist/kero
@@ -30,6 +34,8 @@ Installs the server build of Kero in $lib, the kero command in $bin, and
 runs kerod as a service: systemd's on Linux, launchd's on macOS
 (--no-service: kerod starts as Kero connects). --uninstall removes them, and leaves your settings and data in
 ~/.config/kero.
+
+Run as root, everything goes under /root and the sessions run as root.
 EOF
 }
 
@@ -149,7 +155,9 @@ main() {
 	Darwin) os=darwin ;;
 	*) fail "the server build of Kero is for Linux, macOS and Windows (install-server.ps1), not $(uname -s)" ;;
 	esac
-	[ "$(id -u)" != 0 ] || fail "run this as the user whose sessions Kero runs, not as root"
+	if [ "$(id -u)" = 0 ]; then
+		echo "install-server.sh: running as root: Kero and its sessions run as root" >&2
+	fi
 	case "$(uname -m)" in
 	x86_64 | amd64) arch=amd64 ;;
 	aarch64 | arm64) arch=arm64 ;;
@@ -233,7 +241,8 @@ main() {
 	# Rex server: the sessions' engine, which kerod delegates to. Installed
 	# for the user, without root: the rex package's install script with
 	# --user puts the rex binary in ~/.local/bin; rex server install then
-	# sets it up as a service of the user's.
+	# sets it up as a service of the user's. As root, ~/.local/bin is
+	# /root/.local/bin and the service is root's own.
 	install_rex() {
 		command -v rex >/dev/null 2>&1 && return 0
 		echo "Installing rex server"
@@ -259,7 +268,9 @@ main() {
 		if install_rex; then
 			# rex server install sets up rex as a service of the user's:
 			# a systemd user unit with socket activation on Linux, a
-			# logon task on Windows, nothing elsewhere.
+			# logon task on Windows, nothing elsewhere. As root it is
+			# root's own user unit, which needs a systemd user manager
+			# for root; without one, rex starts as kerod connects.
 			rex server install 2>/dev/null || echo "rex server install did not run: rex starts as kerod connects."
 		else
 			echo "rex is not installed: kerod cannot run its sessions. Install rex from https://www.superlogical.com/rex/docs/linux/installation"
@@ -270,7 +281,9 @@ main() {
 	fi
 
 	# The service: systemd's user unit, or launchd's agent, which runs in
-	# the session of the user logged in at the Mac.
+	# the session of the user logged in at the Mac. As root, it is root's
+	# own user unit, which needs a systemd user manager for root; without
+	# one, kerod starts as Kero connects.
 	if [ "$os" = darwin ]; then
 		unit="$HOME/Library/LaunchAgents/sh.kero.kerod.plist"
 		manager() { launchctl print "gui/$(id -u)" >/dev/null 2>&1; }
