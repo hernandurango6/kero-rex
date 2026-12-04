@@ -34,6 +34,8 @@ Windows では、PowerShell で:
 irm https://github.com/egoist/kero/releases/latest/download/install-server.ps1 | iex
 ```
 
+root でしかログインできないホストでも動きます: スクリプトを root で実行すると、すべてが `/root` の下に入り、セッションは root として実行され、サービスは root 自身のものになります。システムユニットも sudo も使いません。root のセッションはマシン上のあらゆるものを読み書きできるので、ユーザーアカウントがあるならそちらを選んでください。
+
 ### ホストを追加する
 
 自分のコンピュータで **設定 › ホスト** を開き、ホストのアドレス（SSH なら `me@devbox`、またはホストのアプリに表示されたアドレス）を入力して **追加** を押します。ホストのプロジェクトが、それぞれホスト名付きで、あなたのプロジェクトと一緒にサイドバーに表示されます。
@@ -129,6 +131,8 @@ kero daemon uninstall-service
 ```
 
 Linux では、まず lingering（`loginctl enable-linger`）を有効にします。これにより、ログアウト後もサービスが動き続けます。これがないと、最後の SSH セッションが終わったときにサービスが止まってしまいます（必要に応じて起動した kerod はそれより長く動きます）。そのため `install-service` は lingering なしでは先に進みません。lingering に管理者の許可が必要なシステムでは、管理者に `sudo loginctl enable-linger <you>` を実行してもらうか、`--no-linger` を付けてサービスをインストールしてください。
+
+root としてインストールしたホストでは、サービスは root 自身のユーザーユニットになり、root 用の systemd ユーザーマネージャーが必要です。それがないホストでは kerod はオンデマンドのまま——Kero が接続したときに起動します——で、`install-service` はその旨を伝えます。
 
 `kero daemon serve` は、独自のサービスマネージャ向けに、kerod をフォアグラウンドで実行して標準エラーにログを出力します。アイドルを理由に終了することはありません。`--listen` は設定の `listen` キーの代わりになります。
 

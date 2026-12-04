@@ -34,6 +34,8 @@ On Windows, in PowerShell:
 irm https://github.com/egoist/kero/releases/latest/download/install-server.ps1 | iex
 ```
 
+A host you reach only as root works too: run the script as root, and everything goes under `/root`, the sessions run as root, and the service is root's own — no system unit, no sudo. Sessions as root can read and change anything on the machine, so prefer a user account where you have one.
+
 ### Adding the host
 
 On your computer, open **Settings › Hosts**, type the host's address, such as `me@devbox` for SSH or the address the host's app showed, and press **Add**. The host's projects appear in the sidebar with yours, each tagged with the host's name.
@@ -145,6 +147,8 @@ kero daemon uninstall-service
 `install-service` first makes sure rex server runs as a service of yours: `rex server install` on Linux (a systemd user unit with socket activation, no sudo) and `rex server install --user` on Windows (a sign-in entry). The kerod unit then depends on rex's, so kerod starts once rex answers. `kero daemon status` shows both.
 
 On Linux this first enables lingering (`loginctl enable-linger`), which keeps your services running after you log out. Without it, a service would stop as your last SSH session ends, which a kerod started on demand outlives, so `install-service` refuses to go on without it. If your system asks an administrator for lingering, ask them to run `sudo loginctl enable-linger <you>`, or install the service anyway with `--no-linger`.
+
+On a host installed as root, the service is root's own user unit, which needs a systemd user manager for root; a host without one keeps kerod on demand — it starts as Kero connects — and `install-service` says so.
 
 `kero daemon serve` runs kerod in the foreground and logs to its standard error, for a service manager of your own. It never exits for being idle. `--listen` takes the place of the configuration's `listen` keys.
 

@@ -34,6 +34,8 @@ curl -fsSL https://github.com/egoist/kero/releases/latest/download/install-serve
 irm https://github.com/egoist/kero/releases/latest/download/install-server.ps1 | iex
 ```
 
+只能以 root 登录的主机也可以：以 root 运行脚本，所有内容都会装到 `/root` 下，会话以 root 身份运行，服务也是 root 自己的——不用系统单元，也不用 sudo。root 会话可以读写机器上的任何东西，所以有用户账户可用时还是优先用用户账户。
+
 ### 添加主机
 
 在你的电脑上打开 **设置 › 主机**，输入主机地址（例如 SSH 用的 `me@devbox`，或主机上应用显示的地址），然后点击 **添加**。主机上的项目会和你自己的项目一起出现在边栏中，并各自标注主机名。
@@ -131,6 +133,8 @@ kero daemon uninstall-service
 ```
 
 在 Linux 上，这会先启用 lingering（`loginctl enable-linger`），使你的服务在登出后继续运行。没有它，服务会在你最后一个 SSH 会话结束时停止——而按需启动的 kerod 反倒不会——所以没有 lingering 时 `install-service` 会拒绝继续。如果你的系统需要管理员才能启用 lingering，请让管理员运行 `sudo loginctl enable-linger <you>`，或者加上 `--no-linger` 强行安装服务。
+
+在以 root 安装的主机上，服务是 root 自己的用户单元，需要 root 的 systemd 用户管理器；没有它的主机上 kerod 保持按需启动——Kero 连接时才启动——`install-service` 会如实说明。
 
 `kero daemon serve` 会在前台运行 kerod，并将日志输出到标准错误，供你自己的服务管理器使用。它不会因空闲而退出。`--listen` 会取代配置中的 `listen` 项。
 

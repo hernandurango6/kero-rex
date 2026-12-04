@@ -145,10 +145,19 @@ func EnableLinger() error {
 	}
 	out, err := exec.Command("loginctl", "enable-linger", u.Username).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("loginctl enable-linger %s: %s (an administrator can run it: sudo loginctl enable-linger %s)",
-			u.Username, strings.TrimSpace(string(out)), u.Username)
+		return lingerError(u.Username, out)
 	}
 	return nil
+}
+
+// lingerError says what loginctl said, and for a user that is not root
+// how an administrator runs it: root needs none.
+func lingerError(name string, out []byte) error {
+	err := fmt.Errorf("loginctl enable-linger %s: %s", name, strings.TrimSpace(string(out)))
+	if os.Geteuid() == 0 {
+		return err
+	}
+	return fmt.Errorf("%w (an administrator can run it: sudo loginctl enable-linger %s)", err, name)
 }
 
 func lingering(name string) bool {
