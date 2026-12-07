@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.38
+
+- **rex is found on hosts reached as root, and any user whose uid is not
+  1000.** kerod used to look for the rex server's socket at
+  `/run/user/1000/rex/server.sock` whatever user it ran as, so a host
+  installed as root (or as any user other than uid 1000) never reached
+  its rex and fell back to kerod's own terminals. kerod now resolves the
+  socket per user — `$XDG_RUNTIME_DIR/rex/server.sock`, else
+  `/run/user/<uid>/rex/server.sock` — and starts the rex server itself
+  when none answers, as rex's own CLI does on demand.
+
 ## 2.1.37
 
 - **Sessions run on rex server.** kerod now multiplexes kero sessions and
