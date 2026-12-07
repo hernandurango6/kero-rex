@@ -39,7 +39,9 @@ const (
 	APIServerRevision = 24
 )
 
-// DefaultEndpoint is where the per-user rex server listens on Linux.
+// DefaultEndpoint is where the per-user rex server listens on Linux
+// when nothing else says otherwise: the runtime directory's socket. It is
+// a fallback only — ResolveEndpoint derives the real one per user.
 const DefaultEndpoint = "unix:///run/user/1000/rex/server.sock"
 
 // EndpointEnvVar overrides the default endpoint when set.
@@ -288,7 +290,9 @@ func ParseEndpoint(s string) (*Endpoint, error) {
 }
 
 // ResolveEndpoint resolves the rex server endpoint: REX_SERVER env var
-// first, then the platform default.
+// first, then the per-user default of the platform — the runtime
+// directory's socket, as rex itself finds it ($XDG_RUNTIME_DIR/rex, else
+// /run/user/<uid>/rex on Linux) — and finally the compile-time default.
 func ResolveEndpoint() string {
 	if s := os.Getenv(EndpointEnvVar); s != "" {
 		return s
@@ -300,8 +304,27 @@ func ResolveEndpoint() string {
 		if p := namedPipeEndpoint(); p != "" {
 			return p
 		}
+		return DefaultEndpoint
+	}
+	if p := userRuntimeSocket(); p != "" {
+		return "unix://" + p
 	}
 	return DefaultEndpoint
+}
+
+// userRuntimeSocket is the per-user rex server socket on Linux and the
+// BSDs: $XDG_RUNTIME_DIR/rex/server.sock when the variable is set, else
+// /run/user/<uid>/rex/server.sock, which is where systemd puts the
+// runtime directory of every user, root's included. "" when neither can
+// be said (no runtime directory, as a bare macOS).
+func userRuntimeSocket() string {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return ""
+	}
+	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
+		return d + "/rex/server.sock"
+	}
+	return fmt.Sprintf("/run/user/%d/rex/server.sock", os.Getuid())
 }
 
 // namedPipeEndpoint returns the Windows named-pipe endpoint rex uses, if

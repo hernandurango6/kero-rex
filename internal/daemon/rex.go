@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -1176,6 +1177,26 @@ func cleanPaneDir(dir string) (string, error) {
 	return dir, nil
 }
 
+// startRexAndRedial asks rex to start the user's server (rex server
+// start, what its CLI does on demand) and dials again: a kerod on a host
+// without systemd, as a root-only server, gets its rex the first time it
+// needs it. A rex that cannot be asked at all — not installed, or a
+// server that will not start — makes the dial fail as it did.
+func startRexAndRedial(ep string) (*rexconn.Client, error) {
+	rex, err := exec.LookPath("rex")
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(rex, "server", "start")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("rex server start: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return rexconn.DialContext(ctx, ep, rexconn.Options{Name: "kerod", Kind: "cli", Version: build.Version()})
+}
+
 // connectRex dials the rex server and, when it answers, makes it the
 // daemon's session/pane backend: existing rex sessions are adopted with
 // their saved metadata, and the event stream keeps the model current.
@@ -1205,6 +1226,18 @@ func (d *Daemon) connectRex() {
 			}
 		},
 	})
+	if err != nil {
+		// No rex answered. When the endpoint is this machine's per-user
+		// socket, the server may simply not run yet: rex starts one for
+		// the user, as its CLI's autostart does, and the dial is tried
+		// once more. A custom endpoint (REX_SERVER) is left as it is:
+		// whoever set it owns the server it names.
+		if os.Getenv(rexconn.EndpointEnvVar) == "" {
+			if c2, err2 := startRexAndRedial(ep); err2 == nil {
+				client, err = c2, nil
+			}
+		}
+	}
 	if err != nil {
 		d.log.Printf("rex: %v (running kerod's own terminals)", err)
 		return
