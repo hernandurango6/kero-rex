@@ -9,7 +9,7 @@ Kero をインストールしてプロジェクトを開き、終了しても動
 
 ## インストール
 
-[リリースページ](https://github.com/egoist/kero/releases)から最新の Kero をダウンロードします。macOS では **Kero.app** を“アプリケーション”フォルダにドラッグします。Windows では **Kero Setup** インストーラを実行します。管理者権限は不要です。
+[リリースページ](https://github.com/hernandurango6/kero-rex/releases)から最新の Kero をダウンロードします。macOS では **Kero.app** を“アプリケーション”フォルダにドラッグします。Windows では **Kero Setup** インストーラを実行します。管理者権限は不要です。
 
 Windows では、セッションは PowerShell 7 がインストールされていればそれで、なければ Windows PowerShell で動きます。`cmd` や Git Bash の `bash` など別のシェルは、**設定 › シェル**で選べます。疑似コンソールを使うため、Kero には Windows 10 1809 以降が必要です。
 

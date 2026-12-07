@@ -25,13 +25,13 @@ Kero 可以在同一个窗口中显示运行在其他机器上的会话，比如
 在 Linux 机器、云虚拟机或任何没有安装应用的机器上，安装 Kero 的服务器版本。它不需要 root 或管理员权限，也不需要显示器和 GTK。在 Linux 或 macOS 上：
 
 ```sh
-curl -fsSL https://github.com/egoist/kero/releases/latest/download/install-server.sh | sh
+curl -fsSL https://github.com/hernandurango6/kero-rex/releases/latest/download/install-server.sh | sh
 ```
 
 在 Windows 上，于 PowerShell 中运行：
 
 ```powershell
-irm https://github.com/egoist/kero/releases/latest/download/install-server.ps1 | iex
+irm https://github.com/hernandurango6/kero-rex/releases/latest/download/install-server.ps1 | iex
 ```
 
 只能以 root 登录的主机也可以：以 root 运行脚本，所有内容都会装到 `/root` 下，会话以 root 身份运行，服务也是 root 自己的——不用系统单元，也不用 sudo。root 会话可以读写机器上的任何东西，所以有用户账户可用时还是优先用用户账户。

@@ -181,7 +181,7 @@ func ghosttyErr(op string, r uintptr) error {
 // ghosttyLoad opens the library at path and binds the symbols.
 func ghosttyLoad(path string) error {
 	ghostty.once.Do(func() {
-		h, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_LOCAL)
+		h, err := ghosttyOpen(path)
 		if err != nil {
 			ghostty.err = err
 			return
@@ -198,18 +198,18 @@ func ghosttyLoad(path string) error {
 			{"ghostty_free", &ghostty.fnFree},
 			{"ghostty_terminal_free", &ghostty.fnTerminalFree},
 		} {
-			if *s.addr, err = purego.Dlsym(h, s.name); err != nil {
+			if *s.addr, err = ghosttySym(h, s.name); err != nil {
 				ghostty.err = fmt.Errorf("%s: %w", s.name, err)
 				return
 			}
 		}
 		var fn uintptr
-		if fn, err = purego.Dlsym(h, "ghostty_snapshot_decoder_new"); err != nil {
+		if fn, err = ghosttySym(h, "ghostty_snapshot_decoder_new"); err != nil {
 			ghostty.err = err
 			return
 		}
 		purego.RegisterFunc(&ghostty.decoderNew, fn)
-		if fn, err = purego.Dlsym(h, "ghostty_formatter_terminal_new"); err != nil {
+		if fn, err = ghosttySym(h, "ghostty_formatter_terminal_new"); err != nil {
 			ghostty.err = err
 			return
 		}

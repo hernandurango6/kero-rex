@@ -29,7 +29,7 @@ func unit(exe string) string {
 	return fmt.Sprintf(`# Kero's daemon, which runs the sessions: written by kero daemon install-service.
 [Unit]
 Description=Kero sessions (kerod)
-Documentation=https://github.com/egoist/kero/blob/main/docs/remote.md
+Documentation=https://github.com/hernandurango6/kero-rex/blob/main/docs/remote.md
 After=rex.service rex.socket
 Wants=rex.socket
 
