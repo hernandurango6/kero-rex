@@ -25,13 +25,13 @@ Sessions on the host keep running while its app is closed, as they do on your ow
 On a Linux box, a cloud VM or any machine without the app, install the server build of Kero. It needs no root or administrator, no display and no GTK, and it brings its own rex server for the sessions. On Linux or macOS:
 
 ```sh
-curl -fsSL https://github.com/egoist/kero/releases/latest/download/install-server.sh | sh
+curl -fsSL https://github.com/hernandurango6/kero-rex/releases/latest/download/install-server.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://github.com/egoist/kero/releases/latest/download/install-server.ps1 | iex
+irm https://github.com/hernandurango6/kero-rex/releases/latest/download/install-server.ps1 | iex
 ```
 
 A host you reach only as root works too: run the script as root, and everything goes under `/root`, the sessions run as root, and the service is root's own — no system unit, no sudo. Sessions as root can read and change anything on the machine, so prefer a user account where you have one.

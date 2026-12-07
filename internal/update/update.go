@@ -37,10 +37,14 @@ import (
 
 // PublicKey checks Kero's releases: mygo.json's updates.publicKey, whose
 // private key signs the app's updates and the server build's archives.
-const PublicKey = "WzJsOGNIuf6mcEqo5ff8jub+NoQQOEk4JXreLPYjgyQ="
+// This fork's key, not egoist/kero's: its releases are signed with the
+// key kept by the fork's maintainer.
+const PublicKey = "zKAxf3qg3UxDUow8OrCu10TsiPjJLc7IXJ5gFh+JmbU="
 
-// Repo is the GitHub repository of Kero's releases.
-const Repo = "egoist/kero"
+// Repo is the GitHub repository of Kero's releases: this fork's, which
+// carries the rex-server backend and the root-only install support that
+// upstream's releases do not.
+const Repo = "hernandurango6/kero-rex"
 
 // maxArchive bounds an archive's download.
 const maxArchive = 256 << 20

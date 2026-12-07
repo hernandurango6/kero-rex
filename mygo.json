@@ -1,15 +1,15 @@
 {
   "name": "Kero",
   "identifier": "sh.kero",
-  "version": "2.1.36",
+  "version": "2.1.37",
   "out": "build",
   "i18n": {
     "dir": "locales",
     "source": "en"
   },
   "updates": {
-    "publicKey": "WzJsOGNIuf6mcEqo5ff8jub+NoQQOEk4JXreLPYjgyQ=",
-    "github": "egoist/kero"
+    "publicKey": "zKAxf3qg3UxDUow8OrCu10TsiPjJLc7IXJ5gFh+JmbU=",
+    "github": "hernandurango6/kero-rex"
   },
   "macos": {
     "signingIdentity": "Developer ID Application: xinyu zeng (GJE9R5VE87)",

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.37
 
 - **Sessions run on rex server.** kerod now multiplexes kero sessions and
   panes over a rex server instead of spawning its own terminals: create,
@@ -14,6 +14,14 @@
   reports the rex server's version and state. Remote hosts (`rex://`,
   `rex+unix://`, `rex+tcp://`, and `ssh://` reaching a rex) run their
   sessions on rex too; see docs/remote.md.
+- Installing on a host reached only as root works: everything goes under
+  `/root` (or the Windows profile's own directories), the sessions run
+  as root, and the service is root's own — no more refusal to install
+  as root. Run the install script with root and Kero runs as root.
+- This release is cut on the fork `hernandurango6/kero-rex`: the install
+  script, `kero daemon update` and the app's Install Kero fetch the
+  server build from this repository's releases, signed with this
+  fork's key.
 
 ## 2.1.36
 

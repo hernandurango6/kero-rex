@@ -5,7 +5,7 @@ import LanguageMenu from './LanguageMenu';
 import Search from './Search';
 import { delocalize, localize, t, type Locale } from '../lib/i18n';
 
-export const GITHUB_URL = 'https://github.com/egoist/kero';
+export const GITHUB_URL = 'https://github.com/hernandurango6/kero-rex';
 
 export default function SiteHeader(props: { path: string; locale: Locale }) {
   const s = () => t(props.locale);
